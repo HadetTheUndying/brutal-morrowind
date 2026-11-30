@@ -623,6 +623,9 @@ namespace MWClass
         const osg::Vec3f& hitPosition, bool success, int contactPart, bool groundFinisher,
         const MWWorld::Ptr* followThroughWeapon) const
     {
+        if (!followThroughWeapon)
+            MWMechanics::BrutalStamina::beginStrike(getCreatureStats(ptr).mBrutalStamina,
+                MWMechanics::isBrutalMeleeExhausted(ptr));
         MWWorld::InventoryStore& inv = getInventoryStore(ptr);
         MWWorld::ContainerStoreIterator weaponslot = inv.getSlot(getCreatureStats(ptr).mBrutalOffhandStrike
                 ? MWWorld::InventoryStore::Slot_CarriedLeft : MWWorld::InventoryStore::Slot_CarriedRight);
@@ -723,6 +726,11 @@ namespace MWClass
         {
             MWMechanics::getHandToHandDamage(ptr, victim, damage, healthdmg, attackStrength);
         }
+
+        // Snapshot fatigue before this stroke's first guard cost. Follow-through
+        // contacts share it, so depleting fatigue cannot weaken half of a sweep.
+        if (MWMechanics::isBrutalWeakMeleeStrike(ptr))
+            damage *= MWMechanics::BrutalStamina::ExhaustedDamageMultiplier;
 
         if (!bodyInReach)
         {

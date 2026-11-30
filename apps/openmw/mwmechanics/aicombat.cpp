@@ -1432,11 +1432,7 @@ namespace MWMechanics
             mDmCounter = {};
             mDmCounterTarget = MWWorld::SafePtr(target);
         }
-        const bool targetExhausted = target == getPlayer() && hasMeleeDrawn(target)
-            && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina
-            && targetStats.mBrutalStamina.mExhausted
-            && targetStats.getFatigue().getCurrent()
-                < targetStats.getFatigue().getBase() * BrutalStamina::ExhaustionReserve;
+        const bool targetExhausted = hasMeleeDrawn(target) && isBrutalMeleeExhausted(target);
         const bool counterAble = able && !stats.getHitRecovery() && !stats.mBrutalBackstabVictim
             && !stats.mBrutalGroundFinisherVictim;
         const bool hasReserve = stats.getFatigue().getCurrent()

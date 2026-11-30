@@ -540,7 +540,6 @@ namespace MWMechanics
         bool readyToPrepareAttack() const;
         bool readyToStartAttack() const;
         bool isBrutalMeleeAttackActive() const;
-        bool isBrutalAttackExhausted() const;
         // Adaptive defence may replace a small upper-body flinch, never a full stagger.
         bool readyToStartBrutalGuard() const;
 

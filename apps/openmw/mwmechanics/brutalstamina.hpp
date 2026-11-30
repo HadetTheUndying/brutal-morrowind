@@ -8,6 +8,7 @@ namespace MWMechanics::BrutalStamina
     constexpr double RecoveryDelay = .35;
     constexpr double SeriesWindow = 1.5;
     constexpr float ExhaustionReserve = .15f;
+    constexpr float ExhaustedDamageMultiplier = .25f;
 
     // Runtime only: an interrupted action or a saved game never owns an attack queue.
     struct State
@@ -18,7 +19,21 @@ namespace MWMechanics::BrutalStamina
         int mBlockedFastSeries = 0;
         bool mExhausted = false;
         bool mGuardCostPaid = false; // Reset for each independent native melee stroke.
+        bool mExhaustedStrike = false; // Snapshot before this stroke spends fatigue; shared by sweep contacts.
     };
+
+    inline bool exhausted(const State& state, float current, float maximum)
+    {
+        return current <= 0.f || (state.mExhausted && current < std::max(0.f, maximum) * ExhaustionReserve);
+    }
+
+    inline void beginStrike(State& state, bool weak)
+    {
+        state.mGuardCostPaid = false;
+        state.mExhaustedStrike = weak;
+        if (weak)
+            state.mExhausted = true;
+    }
 
     inline float blockSkillMultiplier(float skill)
     {

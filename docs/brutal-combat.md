@@ -22,13 +22,21 @@ does not immediately clear the series. One native stroke pays once even if a
 sweep meets multiple guards; separately authored dagger/staff strikes each pay
 for their own contact. Open hits and misses retain their ordinary costs.
 
-When a guarded impact empties the player's fatigue, the current stroke finishes
-but queued continuation is discarded. New melee attacks become available after
-15% of base maximum fatigue has recovered. Input during this pause does not
-suppress recovery. Switching equipment does not clear the exhaustion reserve.
-An incidental interception by a lowered shield also triggers exhaustion when
-its existing contact cost empties fatigue. Charged guard-breaking contacts
-retain their one-third attacker cost.
+At zero fatigue the player can still start and chain melee attacks, including
+held charges. These exhausted strikes deal 25% of their ordinary physical damage
+before armor and difficulty, and cost the defender no block fatigue. They cannot
+break a guard or disarm its weapon, including the wounded-guard chance. Fatigue
+is sampled before each independent native stroke: a blow that spends the last
+reserve remains normal throughout its sweep; subsequent strokes are weak.
+Paired dagger/staff strikes take separate samples. On-strike enchantments and
+successful scripted finishers retain their existing effects.
+
+Exhaustion persists until 15% of base maximum fatigue has recovered. Weak attacks
+still suppress natural recovery, so continuous spam cannot restore full strength;
+the player must pause or use Restore Fatigue. Switching equipment does not clear
+the reserve. Depletion from sprinting or an incidental lowered-shield interception
+also counts. Non-exhausted charged guard-breaking contacts retain their one-third
+attacker cost. The exhaustion rule adds no UI message and is bypassed by god mode.
 
 NPC melee defensive costs are multiplied by 0.85. Block skill still scales
 these costs by `1.25 - 0.005 * clamp(Block, 0, 100)`. A light block therefore
@@ -52,12 +60,13 @@ The NPC needs at least 15% of its own base fatigue to reserve the counter.
 Loss of visibility, actual hurt/knockdown or other incapacity cancels priority.
 If the player recovers before the counter starts, priority is cancelled too.
 Normal attack cooldowns are retained; there is no forced follow-up series.
-Old fast-contact pressure cannot re-raise a guard while the player is unable
-to start another melee attack. Ordinary defence still keeps its 2.4-second cap.
+Fast-contact pressure cannot re-raise a guard while the melee player remains
+exhausted, even when weak attacks continue. This keeps offence ahead of another
+passive guard cycle. Ordinary defence still keeps its 2.4-second cap.
 
 Melee passivity and dodge-threat decisions use actual native attack activity,
-including a held charge and recovery, rather than rejected Use input. Ranged
-and spell threat decisions and bow guard behaviour retain their existing rules.
+including weak attacks, a held charge and recovery, rather than raw Use input.
+Ranged and spell threat decisions and bow guard behaviour retain their existing rules.
 
 ## NPC pursuit and combat distance
 
@@ -183,28 +192,29 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 
 ## Validation
 
-The counterattack update passed 15 first-person AI scenarios plus three
-sprint/ground-finisher regressions (18 runs, 694 checks) on the final build.
-Cases include held/repeated rejected input, full and partial player reserves,
-longsword/mace and imperial/tower/chitin shields, approach, distant timeout,
-loss of sight behind solid crates, early player recovery, low NPC reserve,
-native kick interruption before the counter hit, and an ordinary vulnerable
-NPC. Equipped NPC weapon IDs are checked during combat. A separate real
-lowered-shield contact verifies exhaustion at zero fatigue. Native animation
-keys authenticate both the start and normal recovery of committed attacks.
-The production counter state helper passed 324 simulation scenarios, and all
-135 fatigue-helper model cases still pass. Ordinary attack, collision and
-damage rules remain the acceptance oracle; a counter is an attempt to strike.
+The soft-exhaustion build passed 30 first-person gameplay runs (891 checks):
+14 combat/fatigue scenarios, two controlled active-guard cost probes, 11 weak-hit,
+recovery and stamina-disabled probes, and three sprint/ground-finisher regressions.
+Native contacts verified the 0.25 physical-damage multiplier for fast and charged
+blows, zero defender fatigue loss on active sword/shield guards and lowered
+shields, and the return of normal damage after recovery. Weak staff, spear and
+paired-dagger contacts also execute normally. The NPC still commits its ordinary
+counter while repeated weak attacks or a held charge continue.
 
-The fatigue change passed 21 first-person stamina scenarios and three
-sprint/ground-finisher regressions (24 runs, 711 checks). These cover sword,
-shield, paired daggers, staff and spear; imperial, tower and chitin NPC shields;
-Block 0/50/100; held charges, fast chains, interruption, exhaustion and renewed
-input; the series cap and pause reset; and disabling the stamina replacement.
-An independent numeric audit matched 56 native contacts to their costs.
-The production series/recovery helpers also passed 135 model scenarios across
-fatigue maxima, Block, Athletics and 30/60/144 FPS, including frame integration
-and retaining a series while a defender temporarily lowers its shield.
+AI cases cover longsword/mace and imperial/tower/chitin shields, full/partial
+player reserves, approach, distant timeout, loss of sight behind solid crates,
+early player recovery, low NPC reserve and kick interruption before the counter
+hit. Equipped NPC weapon IDs are checked during combat. Native animation keys
+authenticate actual starts and recovery; priority does not guarantee a hit or
+prevent ordinary interruption. The production counter helper passed 324 state
+simulations; the fatigue helper passed 135 scenarios including weak spam,
+reserve boundaries, series continuity and frame integration at 30/60/144 FPS.
+
+Earlier fatigue builds separately passed 21 stamina scenarios plus three
+sprint/ground-finisher regressions. Those covered the progressive cost cap,
+pause reset, Block 0/50/100 and held-charge recovery. An independent numeric
+audit matched 56 native contacts to their fatigue costs. Their former hard
+exhaustion input gate is superseded by the weak attacks described above.
 
 The sprint/jump fix passed 18 first-person gameplay runs with 245 checks,
 including grounded and airborne light/heavy input, charging before a jump,

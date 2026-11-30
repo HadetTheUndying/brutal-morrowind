@@ -280,7 +280,7 @@ namespace MWMechanics
                         stamina.mExhausted = true;
                 }
             }
-            if (!timedParry)
+            if (!timedParry && !isBrutalWeakMeleeStrike(attacker))
             {
                 spend(blocker, defenderBlockStaminaCost(blocker, heavy ? heavyBlockStaminaFraction : 1.f / 9.f));
                 if (blocker.getClass().getCreatureStats(blocker).getFatigue().getCurrent() <= 0.f)
@@ -290,6 +290,8 @@ namespace MWMechanics
 
         bool brutalGuardBreakingAttack(const MWWorld::Ptr& attacker, float strength)
         {
+            if (isBrutalWeakMeleeStrike(attacker))
+                return false;
             const auto& stats = attacker.getClass().getCreatureStats(attacker);
             return attacker == getPlayer() ? !stats.mBrutalFastStrike && strength >= .8f
                                           : stats.mBrutalGuardBreakingAttack;
@@ -458,6 +460,22 @@ namespace MWMechanics
         return false;
     }
 
+    bool isBrutalMeleeExhausted(const MWWorld::Ptr& actor)
+    {
+        if (actor != getPlayer() || !Settings::game().mBrutalEnabled || !Settings::game().mBrutalStamina
+            || MWBase::Environment::get().getWorld()->getGodModeState())
+            return false;
+        const auto& stats = actor.getClass().getCreatureStats(actor);
+        return BrutalStamina::exhausted(stats.mBrutalStamina, stats.getFatigue().getCurrent(), stats.getFatigue().getBase());
+    }
+
+    bool isBrutalWeakMeleeStrike(const MWWorld::Ptr& actor)
+    {
+        return actor == getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina
+            && !MWBase::Environment::get().getWorld()->getGodModeState()
+            && actor.getClass().getCreatureStats(actor).mBrutalStamina.mExhaustedStrike;
+    }
+
     bool isBrutalChargedAttack(const MWWorld::Ptr& attacker, float strength)
     {
         return brutalGuardBreakingAttack(attacker, strength);
@@ -531,7 +549,7 @@ namespace MWMechanics
             // A wounded NPC's guard gives way: Dark Messiah's WoundedParryBreakChance (0.5) for a
             // sword parry and WoundedBlockBreakChance (0.8) for a shield block.
             const bool wounded = npcGuard && isBrutalWoundedNpc(blocker);
-            const bool woundedGuardBreak = wounded
+            const bool woundedGuardBreak = wounded && !isBrutalWeakMeleeStrike(attacker)
                 && Misc::Rng::rollClosedProbability(MWBase::Environment::get().getWorld()->getPrng())
                     < (blockerStats.mBrutalParry ? .5f : .8f);
             // A timed player guard can deflect even when it cannot pay the
@@ -657,7 +675,9 @@ namespace MWMechanics
                 fatigueLoss += weapon.getClass().getWeight(weapon) * attackStrength * fWeaponFatigueBlockMult;
             // Disabling the replacement stamina system restores Morrowind's
             // original shield-block cost instead of making shield impacts free.
-            if (!Settings::game().mBrutalStamina || (!activeBlock && !adaptiveNpc))
+            if (isBrutalWeakMeleeStrike(attacker))
+                spendBrutalBlockStamina(attacker, blocker, false, false, activeBlock);
+            else if (!Settings::game().mBrutalStamina || (!activeBlock && !adaptiveNpc))
             {
                 fatigue.setCurrent(fatigue.getCurrent() - fatigueLoss);
                 blockerStats.setFatigue(fatigue);

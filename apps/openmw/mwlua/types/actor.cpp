@@ -1258,6 +1258,7 @@ namespace MWLua
             result["lastBlockedFastAt"] = stats.mBrutalStamina.mLastBlockedFastAt;
             result["attackRecoveryUntil"] = stats.mBrutalStamina.mRecoveryUntil;
             result["attackExhausted"] = stats.mBrutalStamina.mExhausted;
+            result["weakMeleeStrike"] = stats.mBrutalStamina.mExhaustedStrike;
             result["counterPhase"] = stats.mBrutalCounterPhase;
             result["counterRequests"] = stats.mBrutalCounterRequests;
             result["counterStarts"] = stats.mBrutalCounterStarts;

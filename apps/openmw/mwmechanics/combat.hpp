@@ -25,6 +25,8 @@ namespace MWMechanics
     bool supportsRangedFinisher(int weaponType);
 
     bool isBrutalClinchProtected(const MWWorld::Ptr& actor);
+    bool isBrutalMeleeExhausted(const MWWorld::Ptr& actor);
+    bool isBrutalWeakMeleeStrike(const MWWorld::Ptr& actor);
     void recordBrutalNpcHealthLoss(const MWWorld::Ptr& actor, float previousHealth);
 
     bool applyOnStrikeEnchantment(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& object,
