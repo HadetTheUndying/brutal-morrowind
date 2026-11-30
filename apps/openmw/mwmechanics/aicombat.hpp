@@ -86,6 +86,19 @@ namespace MWMechanics
         float mDmPreventiveTimer = 0.f;
         float mDmTargetGuardTime = 0.f;
         float mDmChargedHold = 0.f;
+        bool mDmBackstep = false; // owns the timed melee retreat, not a ranged actor's backing up
+        // Pursuit is independent of attack readiness: a withdrawing target may need
+        // following through the whole authored swing, even while already in reach.
+        bool mDmPursuing = false;
+        bool mDmTargetWithdrawing = false;
+        bool mDmHaveTargetPosition = false;
+        osg::Vec3f mDmPreviousTargetPosition;
+        osg::Vec3f mDmPreviousActorPosition;
+        float mDmTargetAwaySpeed = 0.f;
+        float mDmTargetSpeed = 0.f;
+        float mDmActorTowardSpeed = 0.f;
+        float mDmStrikeRange = 0.f;
+        float mDmTimeToHit = 0.f;
         // Spreading around a shared target: the side to drift (-1 left, 1 right, 0 none),
         // its next re-evaluation, and whether the strafe currently owns mMovement.
         float mBrutalSpreadSide = 0.f;
@@ -145,6 +158,9 @@ namespace MWMechanics
             CharacterController& characterController);
 
         void updateLOS(const MWWorld::Ptr& actor, const MWWorld::Ptr& target, float duration, AiCombatStorage& storage);
+
+        void updateBrutalPursuit(
+            const MWWorld::Ptr& actor, const MWWorld::Ptr& target, AiCombatStorage& storage, float duration);
 
         /// An NPC without a weapon goes for one lying nearby, then for a shield right beside it.
         /// Returns true while this owns the actor's movement and actions.

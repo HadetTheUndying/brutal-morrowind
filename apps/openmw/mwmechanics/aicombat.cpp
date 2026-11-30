@@ -30,17 +30,18 @@
 
 #include "actorutil.hpp"
 
-#include <components/settings/values.hpp>
 #include "aicombataction.hpp"
 #include "character.hpp"
 #include "combat.hpp"
 #include "creaturestats.hpp"
-#include "npcstats.hpp"
 #include "movement.hpp"
+#include "npcstats.hpp"
 #include "pathgrid.hpp"
+#include "spellpriority.hpp"
 #include "steering.hpp"
 #include "weaponpriority.hpp"
 #include "weapontype.hpp"
+#include <components/settings/values.hpp>
 
 namespace
 {
@@ -71,6 +72,7 @@ namespace MWMechanics
         constexpr float DmPreventiveDodgeChance = 0.2f;
         constexpr float DmDodgeDuration = 0.5f;
         constexpr float DmGuardChargeDelay = 4.f;
+        constexpr float DmPursuitInset = 12.f;
 
         bool darkMessiahMelee(const MWWorld::Ptr& actor, bool ranged)
         {
@@ -373,26 +375,59 @@ namespace MWMechanics
 
         if (!storage.isFleeing())
         {
+            bool brutalMelee = false;
             if (storage.mCurrentAction.get()) // need to wait to init action with its attack range
             {
                 // Update every frame. UpdateLOS uses a timer, so the LOS check does not happen every frame.
                 updateLOS(actor, target, duration, storage);
-                const float targetReachedTolerance
+                updateBrutalPursuit(actor, target, storage, duration);
+                float targetReachedTolerance
                     = storage.mLOS && !storage.mUseCustomDestination ? storage.mAttackRange : 0.0f;
+                bool ranged = false;
+                storage.mCurrentAction->getCombatRange(ranged);
+                brutalMelee = darkMessiahMelee(actor, ranged) && storage.mCurrentAction->getWeapon()
+                    && storage.mCurrentAction->isAttackingOrSpell();
+                if (brutalMelee && targetReachedTolerance > 0.f)
+                {
+                    // pathTo uses roots, while combat range uses the gap between
+                    // bodies. Follow a little inside the entry range before stopping.
+                    const MWBase::World* world = MWBase::Environment::get().getWorld();
+                    targetReachedTolerance
+                        = (storage.mDmTargetWithdrawing ? 8.f : std::max(0.f, storage.mDmStrikeRange - DmPursuitInset))
+                        + world->getHalfExtents(actor).y() + world->getHalfExtents(target).y();
+                }
                 const osg::Vec3f destination = storage.mUseCustomDestination
                     ? storage.mCustomDestination
                     : target.getRefData().getPosition().asVec3();
                 const bool isTargetReached = pathTo(actor, destination, duration,
                     characterController.getSupportedMovementDirections(), targetReachedTolerance);
-                if (isTargetReached)
+                if (isTargetReached && !brutalMelee)
                     storage.mReadyToAttack = true;
             }
 
             storage.updateCombatMove(duration);
             storage.updateDarkMessiah(duration, actor, target, characterController);
+            const bool tacticalMove = actorStats.mBrutalNpcGuardRequested || (brutalMelee && storage.mCombatMove);
+            if (tacticalMove)
+                storage.mDmPursuing = false;
+            if (storage.mDmPursuing && storage.mDmTargetWithdrawing && storage.mLOS && !storage.mUseCustomDestination
+                && !actorStats.getMovementFlag(CreatureStats::Flag_Run))
+            {
+                // Once close, follow at a walk matched to the target rather than
+                // alternating a full-speed run and a standstill at the range edge.
+                // Scale only the navigator's movement; never invent a shortcut.
+                const float gap = getDistanceToBounds(actor, target);
+                const float desiredSpeed
+                    = storage.mDmTargetAwaySpeed + 4.f * (gap - std::max(8.f, storage.mDmStrikeRange - DmPursuitInset));
+                const float factor
+                    = std::clamp(desiredSpeed / std::max(1.f, actor.getClass().getMaxSpeed(actor)), 0.f, 1.f);
+                auto& movement = actor.getClass().getMovementSettings(actor);
+                movement.mPosition[0] *= factor;
+                movement.mPosition[1] *= factor;
+            }
             updateBrutalSpread(actor, target, storage, duration);
             storage.mRotateMove = false;
-            if (storage.mReadyToAttack)
+            if ((storage.mReadyToAttack && !storage.mDmPursuing) || tacticalMove)
                 updateActorsMovement(actor, duration, storage);
             if (storage.mRotateMove)
                 return false;
@@ -410,6 +445,74 @@ namespace MWMechanics
             return false;
 
         return attack(actor, target, storage, characterController);
+    }
+
+    void AiCombat::updateBrutalPursuit(
+        const MWWorld::Ptr& actor, const MWWorld::Ptr& target, AiCombatStorage& storage, float duration)
+    {
+        bool ranged = false;
+        storage.mCurrentAction->getCombatRange(ranged);
+        const bool melee = darkMessiahMelee(actor, ranged) && storage.mCurrentAction->getWeapon()
+            && storage.mCurrentAction->isAttackingOrSpell();
+        if (!melee)
+        {
+            storage.mDmPursuing = storage.mDmTargetWithdrawing = storage.mDmHaveTargetPosition = false;
+            storage.mDmTargetAwaySpeed = storage.mDmTargetSpeed = storage.mDmActorTowardSpeed = 0.f;
+            return;
+        }
+        const osg::Vec3f targetPos = target.getRefData().getPosition().asVec3();
+        const osg::Vec3f actorPos = actor.getRefData().getPosition().asVec3();
+        osg::Vec3f toward = targetPos - actorPos;
+        toward.z() = 0.f;
+        toward.normalize();
+        if (storage.mDmHaveTargetPosition && duration > 0.f)
+        {
+            osg::Vec3f step = targetPos - storage.mDmPreviousTargetPosition;
+            step.z() = 0.f;
+            // A teleport is not a velocity sample. Smooth physics-tick quantization
+            // and use separate enter/leave speeds to avoid run/walk chatter.
+            const bool moved = step.length() < std::max(128.f, 2000.f * duration);
+            const float away = moved ? (step * toward) / duration : 0.f;
+            const float speed = moved ? step.length() / duration : 0.f;
+            osg::Vec3f actorStep = actorPos - storage.mDmPreviousActorPosition;
+            actorStep.z() = 0.f;
+            const float approach
+                = actorStep.length() < std::max(128.f, 2000.f * duration) ? (actorStep * toward) / duration : 0.f;
+            const float blend = std::min(1.f, duration / .12f);
+            storage.mDmTargetAwaySpeed += blend * (away - storage.mDmTargetAwaySpeed);
+            storage.mDmTargetSpeed += blend * (speed - storage.mDmTargetSpeed);
+            storage.mDmActorTowardSpeed += blend * (approach - storage.mDmActorTowardSpeed);
+        }
+        storage.mDmHaveTargetPosition = true;
+        storage.mDmPreviousTargetPosition = targetPos;
+        storage.mDmPreviousActorPosition = actorPos;
+        // Circling has a small outward component too. Reserve the deeper entry
+        // margin for movement primarily away from the attacker, not a lateral dodge.
+        storage.mDmTargetWithdrawing = storage.mDmTargetAwaySpeed > std::max(storage.mDmTargetWithdrawing ? 10.f : 30.f,
+                                           storage.mDmTargetSpeed * (storage.mDmTargetWithdrawing ? .4f : .6f));
+        // Pursuit continues through the windup. Predict the gap opened by the
+        // target relative to our actual approach, rather than a standing attacker.
+        const float openingSpeed = std::max(0.f, storage.mDmTargetAwaySpeed - storage.mDmActorTowardSpeed);
+        const float margin = storage.mDmTargetWithdrawing
+            ? std::clamp(openingSpeed * storage.mDmTimeToHit + 8.f, 0.f, .65f * storage.mAttackRange)
+            : 0.f;
+        storage.mDmStrikeRange = storage.mAttackRange - margin;
+        const float gap = getDistanceToBounds(actor, target);
+        storage.mReadyToAttack = storage.mLOS && gap <= storage.mDmStrikeRange;
+        const auto& stats = actor.getClass().getCreatureStats(actor);
+        const bool canPursue = !stats.mBrutalNpcGuardRequested && !storage.mCombatMove && !stats.getKnockedDown()
+            && !stats.isParalyzed() && !stats.mBrutalClinchActive;
+        // Keep the navigator in control until its existing inner stopping gap is
+        // reached. Attack readiness above still uses the physical strike range.
+        const float followRange = std::max(0.f, storage.mDmStrikeRange - DmPursuitInset);
+        storage.mDmPursuing = canPursue && (storage.mDmTargetWithdrawing || gap > followRange);
+        const bool wasRunning = stats.getMovementFlag(CreatureStats::Flag_Run);
+        // A fast lateral target may stay near the range edge without ever
+        // crossing the distance-only run threshold. Use its smoothed speed too.
+        const bool targetOutpacesWalk
+            = storage.mDmTargetSpeed > actor.getClass().getWalkSpeed(actor) * (wasRunning ? .9f : 1.1f);
+        actor.getClass().getCreatureStats(actor).setMovementFlag(CreatureStats::Flag_Run,
+            storage.mDmPursuing && (targetOutpacesWalk || gap > storage.mDmStrikeRange + (wasRunning ? 0.f : 12.f)));
     }
 
     namespace
@@ -505,7 +608,7 @@ namespace MWMechanics
             storage.mBrutalSpreadSide = chooseBrutalSpreadSide(actor, target, storage.mBrutalSpreadSide);
         }
         const float side = storage.mBrutalSpreadSide * SpreadSpeed;
-        if (storage.mReadyToAttack)
+        if (storage.mReadyToAttack && !storage.mDmPursuing)
         {
             storage.mMovement.mPosition[0] = side;
             storage.mBrutalSpreading = side != 0.f;
@@ -600,6 +703,18 @@ namespace MWMechanics
             if (storage.mBrutalPickupScan > 0.f)
                 return false;
             storage.mBrutalPickupScan = BrutalPickupRescan;
+            // An unarmed spellcaster is not a disarmed swordsman. Let native
+            // combat choose its usable magic before a loose weapon claims movement.
+            // An effect still ticking on the enemy is only a temporary casting
+            // pause; lack of magicka, silence and unusable spells still allow pickup.
+            if (!armed)
+            {
+                for (const ESM::Spell* spell : stats.getSpells())
+                    if (rateSpell(spell, actor, target) > 0.f
+                        || ((getRangeTypes(spell->mEffects) & (RangeTypes::Touch | RangeTypes::Target))
+                            && rateSpell(spell, actor, target, true, false) > 0.f))
+                        return finish(false);
+            }
             model->registerPtr(actor);
             item = findBrutalPickup(actor, target, wantShield, now, storage.mBrutalPickupRejected);
             if (item.isEmpty())
@@ -784,12 +899,15 @@ namespace MWMechanics
         const osg::Vec3f vTargetPos(target.getRefData().getPosition().asVec3());
 
         float distToTarget = getDistanceToBounds(actor, target);
-        // Dark Messiah's guards close in at a run but fight at a walk inside their combat
-        // zone (Yellow_zone 120 inches beyond their reach).
-        stats.setMovementFlag(CreatureStats::Flag_Run,
-            !darkMessiahMelee(actor, isRangedCombat) || distToTarget > rangeAttack + DmYellowZone);
+        const bool dmMelee = darkMessiahMelee(actor, isRangedCombat) && weapon;
+        if (!dmMelee)
+            stats.setMovementFlag(CreatureStats::Flag_Run,
+                !darkMessiahMelee(actor, isRangedCombat) || distToTarget > rangeAttack + DmYellowZone);
+        else
+            storage.mDmTimeToHit = characterController.getAIMeleeTimeToHit();
 
-        storage.mReadyToAttack = (currentAction->isAttackingOrSpell() && distToTarget <= rangeAttack && storage.mLOS);
+        storage.mReadyToAttack = currentAction->isAttackingOrSpell() && storage.mLOS
+            && distToTarget <= (dmMelee ? std::min(rangeAttack, storage.mDmStrikeRange) : rangeAttack);
 
         if (isRangedCombat)
         {
@@ -815,14 +933,18 @@ namespace MWMechanics
             storage.startCombatMove(isRangedCombat, distToTarget, rangeAttack, actor, target);
             // start new attack
             bool canShout = true;
+            bool canStart = true;
             ESM::RefId spellId = storage.mCurrentAction->getSpell();
             if (!spellId.empty())
             {
                 const ESM::Spell* spell = MWBase::Environment::get().getESMStore()->get<ESM::Spell>().find(spellId);
                 if (spell->mEffects.mList.empty() || spell->mEffects.mList[0].mData.mRange != ESM::RT_Target)
                     canShout = false;
+                if (Settings::game().mBrutalEnabled && actorClass.isNpc() && actor != getPlayer())
+                    canStart = rateSpell(spell, actor, target) > 0.f;
             }
-            storage.startAttackIfReady(actor, characterController, weapon, isRangedCombat, canShout);
+            if (canStart)
+                storage.startAttackIfReady(actor, characterController, weapon, isRangedCombat, canShout);
         }
 
         // If actor uses custom destination it has to try to rebuild path because environment can change
@@ -1143,7 +1265,7 @@ namespace MWMechanics
                 mCombatMove = true;
                 mDmDodgeCooldown = DmDodgeDelay;
             }
-            else if (distToTarget < DmRedZone)
+            else if (distToTarget < DmRedZone && !mDmTargetWithdrawing)
             {
                 // Inside the red zone: step back to the ideal distance if there is floor behind.
                 const int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
@@ -1160,11 +1282,14 @@ namespace MWMechanics
                     mMovement.mPosition[1] = -1;
                     mTimerCombatMove = 0.4f;
                     mCombatMove = true;
+                    mDmBackstep = true;
                 }
             }
             return;
         }
 
+        if (mDmBackstep)
+            stopCombatMove();
         if (mMovement.mPosition[0])
         {
             mTimerCombatMove = 0.1f + 0.1f * Misc::Rng::rollClosedProbability(prng);
@@ -1246,6 +1371,10 @@ namespace MWMechanics
         if (mCurrentAction)
             mCurrentAction->getCombatRange(ranged);
         const auto& targetStats = target.getClass().getCreatureStats(target);
+        if (mDmBackstep
+            && (!mCurrentAction || !darkMessiahMelee(actor, ranged) || stats.getDrawState() != DrawState::Weapon
+                || isFleeing()))
+            stopCombatMove();
         if (!darkMessiahMelee(actor, ranged) || !mCurrentAction || !mCurrentAction->getWeapon()
             || !mCurrentAction->isAttackingOrSpell() || isFleeing())
         {
@@ -1301,6 +1430,10 @@ namespace MWMechanics
             mMovement.mPosition[0] = mMovement.mPosition[1] = 0.f;
             stopCombatMove();
         }
+        // The authored pause starts after recovery and keeps running during
+        // pursuit, even while the target is outside the physical strike range.
+        if (!stats.mBrutalNpcGuardRequested && !mAttack && characterController.readyToStartAttack())
+            mAttackCooldown = std::max(0.f, mAttackCooldown - duration);
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         mDmDodgeCooldown -= duration;
         mDmPreventiveTimer -= duration;
@@ -1334,6 +1467,11 @@ namespace MWMechanics
     {
         mTimerCombatMove = 0;
         mMovement.mPosition[0] = 0;
+        if (mDmBackstep)
+        {
+            mMovement.mPosition[1] = 0;
+            mDmBackstep = false;
+        }
         mCombatMove = false;
     }
 
@@ -1380,12 +1518,13 @@ namespace MWMechanics
                     }
                 }
                 mAttackCooldown = std::min(baseDelay + 0.01f * Misc::Rng::roll0to99(prng), baseDelay + 0.9f);
-                // AttackCool/BersekerMin/MaxTime, counted while the guard stands ready.
+                // AttackCool/BersekerMin/MaxTime, counted after recovery in updateDarkMessiah.
                 if (darkMessiah)
                     mAttackCooldown = mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
                                                  : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng);
             }
-            else
+            // Only armed DM melee pauses are ticked in updateDarkMessiah.
+            else if (!weapon || !darkMessiahMelee(actor, distantCombat))
                 mAttackCooldown -= AI_REACTION_TIME;
         }
     }
@@ -1409,6 +1548,8 @@ namespace MWMechanics
 
     void AiCombatStorage::stopAttack()
     {
+        if (mDmBackstep)
+            stopCombatMove();
         mMovement.mPosition[0] = 0;
         mMovement.mPosition[1] = 0;
         mMovement.mPosition[2] = 0;
@@ -1424,6 +1565,8 @@ namespace MWMechanics
 
     void AiCombatStorage::stopFleeing()
     {
+        if (mDmBackstep)
+            stopCombatMove();
         mMovement.mPosition[0] = 0;
         mMovement.mPosition[1] = 0;
         mMovement.mPosition[2] = 0;

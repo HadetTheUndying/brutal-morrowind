@@ -1692,6 +1692,27 @@ namespace MWMechanics
         return mAttackType;
     }
 
+    float CharacterController::getAIMeleeTimeToHit() const
+    {
+        if (!mAnimation || mCurrentWeapon.empty() || mWeapon.isEmpty() || mWeapon.getType() != ESM::Weapon::sRecordId)
+            return 0.f;
+        const auto& weapon = mWeapon.get<ESM::Weapon>()->mBase->mData;
+        if (getWeaponType(weapon.mType)->mWeaponClass != ESM::WeaponType::Melee)
+            return 0.f;
+        float seconds = 0.f;
+        // Use the controller's actual set, including fallback groups for daggers
+        // and maces. The data-record group need not be the one being played.
+        for (const std::string_view kind : { "chop", "slash", "thrust" })
+        {
+            const std::string prefix = mCurrentWeapon + ": " + std::string(kind);
+            const float start = mAnimation->getTextKeyTime(prefix + " start");
+            const float hit = mAnimation->getTextKeyTime(prefix + " hit");
+            if (start >= 0.f && hit > start)
+                seconds = std::max(seconds, (hit - start) / std::max(.1f, weapon.mSpeed));
+        }
+        return std::min(seconds, 1.f);
+    }
+
     float CharacterController::calculateWindUp() const
     {
         if (!mAnimation || mCurrentWeapon.empty() || mWeaponType == ESM::Weapon::PickProbe
@@ -4953,7 +4974,7 @@ namespace MWMechanics
         fatigue.setCurrent(fatigue.getCurrent() - cost);
         stats.setFatigue(fatigue);
         mBrutalBowKickTarget = MWWorld::SafePtr(target);
-        mBrutalBowKickWeapon = MWWorld::SafePtr(mWeapon);
+        mBrutalBowKickWeapon = mWeapon.getCellRef().getRefNum();
         mBrutalBowKickReadyAt = brutalSimulationTime() + 10.;
         return true;
     }
@@ -4962,13 +4983,15 @@ namespace MWMechanics
     {
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         const MWWorld::Ptr target = std::exchange(mBrutalBowKickTarget, {}).ptrOrEmpty();
-        const MWWorld::Ptr weapon = std::exchange(mBrutalBowKickWeapon, {}).ptrOrEmpty();
-        if (target.isEmpty() || weapon.isEmpty() || !isBrutalBowKicking() || stats.isDead()
-            || stats.isParalyzed() || stats.getKnockedDown() || stats.getDrawState() != DrawState::Weapon)
+        const ESM::RefNum weapon = std::exchange(mBrutalBowKickWeapon, {});
+        if (target.isEmpty() || !weapon.isSet() || !isBrutalBowKicking() || stats.isDead() || stats.isParalyzed()
+            || stats.getKnockedDown() || stats.getDrawState() != DrawState::Weapon)
             return;
         const auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
         const auto slot = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
-        if (slot == inventory.end() || *slot != weapon)
+        // Inventory transfers preserve RefNum but can leave another Ptr in the world registry.
+        // Compare the equipped instance's identity directly; resolving a SafePtr can reject the same bow.
+        if (slot == inventory.end() || slot->getCellRef().getRefNum() != weapon)
             return;
         const auto away = bowKickDirection(mPtr, target, 46.f);
         if (!away)

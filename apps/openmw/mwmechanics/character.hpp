@@ -164,7 +164,7 @@ namespace MWMechanics
         MWWorld::SafePtr mBrutalPickupItem;
         std::string mBrutalPickupGroup; // the crouch from the ground or the reach to a table
         MWWorld::SafePtr mBrutalBowKickTarget;
-        MWWorld::SafePtr mBrutalBowKickWeapon;
+        ESM::RefNum mBrutalBowKickWeapon;
         double mBrutalBowKickReadyAt = 0.;
         float mBrutalStepPhase{ 0.f }; // player footstep clock, a fraction of the leg cycle
         int mBrutalStepGait{ 0 }; // BrutalFootsteps::Gait of the last player step
@@ -537,6 +537,8 @@ namespace MWMechanics
         bool readyToStartBrutalGuard() const;
 
         float calculateWindUp() const;
+        /// Longest full melee swing of the currently selected animation set, in seconds.
+        float getAIMeleeTimeToHit() const;
 
         float getAttackStrength() const;
 
