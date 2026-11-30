@@ -3,6 +3,7 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    Animation: Align an armed melee NPC's walking legs with diagonal movement during Dark Messiah combat. Flanking no longer redirects a forward-facing walk sideways without turning the legs. Use the existing side steps for wider angles; reuse import recipe 38.
     AI: Run to close the remaining melee gap against a retreating target when walking cannot do so promptly. Match the target's retreat speed after closing, and stop navigation relative to weapon reach instead of pursuing to body contact.
     Combat: Preserve incoming sprint momentum and rush friction during the spear and halberd sprint attack, keeping their existing movement impulses. Ordinary running charged attacks are unchanged.
     Stability: Avoid recreating cleared actor data while cancelling combos and releasing finisher victims during save loading and controller teardown.

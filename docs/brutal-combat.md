@@ -232,6 +232,11 @@ When a target runs around an NPC, pursuit now continues to the navigator's
 existing inner stopping distance. The choice to run also considers the target's
 speed, so fast lateral movement does not leave the NPC standing at the range
 edge. Guards, dodges and group spacing retain control of their tactical movement.
+Armed melee NPCs turn their walking legs toward diagonal travel while keeping
+their combat facing toward the target. Wider movement angles use the existing
+side-step animations. This prevents flanking from carrying a forward-facing
+walk sideways. It uses the existing animation controls and recipe 38 clips;
+player movement, ranged actors and walking outside combat retain their settings.
 The pause between armed melee attacks counts down after animation recovery,
 including while pursuing a target outside attack range. The existing calm
 2–3.5-second and berserk 0–1-second pauses are retained.

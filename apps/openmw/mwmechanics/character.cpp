@@ -3946,7 +3946,13 @@ namespace MWMechanics
 
             float effectiveRotation = rot.z();
             bool canMove = cls.getMaxSpeed(mPtr) > 0;
-            const bool turnToMovementDirection = Settings::game().mTurnToMovementDirection;
+            // A melee fighter may approach a free flank while still facing its
+            // target. Turn the walking legs with that diagonal movement too.
+            const bool dmNpcMeleeMovement = !isPlayer && cls.isNpc() && Settings::game().mBrutalEnabled
+                && Settings::game().mDarkMessiahNpcCombat && stats.getAiSequence().isInCombat()
+                && isRealWeapon(mWeaponType)
+                && getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee;
+            const bool turnToMovementDirection = Settings::game().mTurnToMovementDirection || dmNpcMeleeMovement;
             const bool isBiped = mPtr.getClass().isBipedal(mPtr);
             if (!isBiped || !turnToMovementDirection || isFirstPersonPlayer)
             {
