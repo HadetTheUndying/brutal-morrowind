@@ -592,6 +592,8 @@ namespace MWMechanics
         bool knockout = stats.getFatigue().getCurrent() < 0 || stats.getFatigue().getBase() == 0;
         bool recovery = stats.getHitRecovery();
         bool knockdown = stats.getKnockedDown();
+        stats.mBrutalHitReaction.observe(recovery || knockdown || knockout || isRecovery(),
+            isBrutalMeleeAttackActive(), brutalSimulationTime());
         bool block = stats.getBlock() && !knockout && !recovery && !knockdown;
         bool isSwimming = world->isSwimming(mPtr);
 
@@ -620,6 +622,7 @@ namespace MWMechanics
                 mCurrentHit.clear();
                 stats.setKnockedDown(false);
                 stats.setHitRecovery(false);
+                stats.mBrutalHitReaction.observe(false, isBrutalMeleeAttackActive(), brutalSimulationTime());
                 resetCurrentIdleState();
             }
             else if (isKnockedOut())
@@ -4832,6 +4835,10 @@ namespace MWMechanics
 
     bool CharacterController::stagger(std::string_view preferred)
     {
+        // A damage receipt can upgrade a small flinch once, but must not restart
+        // a full-body reaction on every following hit. Named kicks remain separate.
+        if (preferred.empty() && isRecovery() && !isUpperBodyRecovery())
+            return false;
         if (mPtr.getClass().isActor() && (mPtr.getClass().getCreatureStats(mPtr).mBrutalClinchActive
                 || !mPtr.getClass().getCreatureStats(mPtr).mBrutalClinchOpponent.ptrOrEmpty().isEmpty()))
             return false; // The paired animation owns recovery until it releases this actor.
@@ -6055,7 +6062,7 @@ namespace MWMechanics
         if (!success || victim.isEmpty() || !victim.getClass().isActor()
             || victim.getClass().getCreatureStats(victim).isDead())
             return;
-        if (push <= 0.f)
+        if (push <= 0.f || isBrutalWeakMeleeStrike(mPtr))
             return;
         // Pushing strikes. The falling attack knocks the target down (chancetofall 0.6) only after a
         // drop of PlayerVerticalAttackHeightToMakeNPCFall (50 inches).

@@ -29,6 +29,7 @@
 #include "apps/openmw/mwrender/npcanimation.hpp"
 #include "apps/openmw/mwrender/npcblood.hpp"
 #include "apps/openmw/mwworld/class.hpp"
+#include "apps/openmw/mwworld/datetimemanager.hpp"
 #include "apps/openmw/mwworld/inventorystore.hpp"
 #include "apps/openmw/mwworld/worldmodel.hpp"
 
@@ -715,17 +716,25 @@ namespace MWLua
             return consumed.value_or(false) ? stats.mLastConsumedPowerStrikeToken : stats.mPowerStrike.token;
         };
 
-        actor["stagger"] = [context](const SelfObject& self) {
+        actor["isAttackExhausted"] = [](const SelfObject& self) {
+            return MWMechanics::isBrutalMeleeExhausted(self.ptr());
+        };
+
+        actor["stagger"] = [context](const SelfObject& self, sol::optional<bool> light) {
             const auto initial = self.ptr();
             if (!initial.getClass().isActor() || initial == MWMechanics::getPlayer())
                 throw std::runtime_error("Stagger requires a non-player actor SELF");
             if (!initial.isInCell() || !initial.getRefData().isEnabled()
                 || initial.getClass().getCreatureStats(initial).isDead())
                 return false;
-            context.mLuaManager->addAction([object = Object(self)] {
+            context.mLuaManager->addAction([object = Object(self), light = light.value_or(false)] {
                 const auto ptr = object.ptrOrEmpty();
                 if (ptr.isEmpty() || !ptr.isInCell() || !ptr.getRefData().isEnabled()) return;
-                MWBase::Environment::get().getMechanicsManager()->staggerActor(ptr);
+                auto& reaction = ptr.getClass().getCreatureStats(ptr).mBrutalHitReaction;
+                const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                if (light && (now < reaction.mProtectedUntil || now < reaction.mReplyUntil)) return;
+                if (MWBase::Environment::get().getMechanicsManager()->staggerActor(ptr) && light)
+                    reaction.mLightReaction = true;
             }, "StaggerNpc");
             return true; // Accepted for the main-thread controller; death/unload is rechecked there.
         };
@@ -862,6 +871,7 @@ namespace MWLua
                                                Misc::FiniteVec3f value) {
             if (self.ptr() != MWMechanics::getPlayer())
                 throw std::runtime_error("tripKineticSlideNpc requires player SELF");
+            if (MWMechanics::isBrutalMeleeExhausted(self.ptr())) return false;
             const osg::Vec3f kick = value;
             if (kick.length2() < 1.f || kick.length2() > 1000.f * 1000.f)
                 throw std::runtime_error("Slide trip velocity must be 1..1000 units/s");
@@ -1259,6 +1269,8 @@ namespace MWLua
             result["attackRecoveryUntil"] = stats.mBrutalStamina.mRecoveryUntil;
             result["attackExhausted"] = stats.mBrutalStamina.mExhausted;
             result["weakMeleeStrike"] = stats.mBrutalStamina.mExhaustedStrike;
+            result["lightHitProtectedUntil"] = stats.mBrutalHitReaction.mProtectedUntil;
+            result["lightReplyProtectedUntil"] = stats.mBrutalHitReaction.mReplyUntil;
             result["counterPhase"] = stats.mBrutalCounterPhase;
             result["counterRequests"] = stats.mBrutalCounterRequests;
             result["counterStarts"] = stats.mBrutalCounterStarts;
@@ -1569,7 +1581,7 @@ namespace MWLua
                 // apply this action before the resulting Lua event has been delivered.
                 sol::table attack = context.sol().create_table();
                 for (const char* field : { "attacker", "weapon", "sourceType", "successful", "brutalAttackId",
-                         "brutalGroundFinisher", "brutalPowered", "brutalBlocked", "brutalAttackType",
+                         "brutalGroundFinisher", "brutalPowered", "brutalBlocked", "brutalAttackType", "brutalWeak", "brutalCharged",
                          "brutalShieldRush", "brutalHeadHit", "brutalWaistHit", "brutalSlideAttack", "brutalLegHit",
                          "brutalLegsAllowed", "brutalClosestArm", "brutalImpactDirection", "brutalAimDirection" })
                     attack[field] = options.get<sol::object>(field);
@@ -1581,7 +1593,7 @@ namespace MWLua
                     successful = options.get<bool>("successful"), sourceType = sourceType, lethalVelocity, lethalPoint,
                     worldBlood = physical && !options.get_or("brutalBlocked", false), impact, impactDirection,
                     powered = options.get_or("brutalPowered", false),
-                    attackId, charged = options.get_or("brutalCharged", false), receiptAttack = std::move(receiptAttack),
+                    attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false), receiptAttack = std::move(receiptAttack),
                     serializer = context.mSerializer, lua = context.mLua, manager = context.mLuaManager] {
                     MWWorld::Ptr attackerPtr;
                     if (attacker)
@@ -1592,7 +1604,12 @@ namespace MWLua
                     const bool aliveBefore = !stats.isDead();
                     const float healthBefore = stats.getHealth().getCurrent();
                     const float maximumHealth = stats.getHealth().getModified();
-                    target.getClass().onHit(target, damages, weaponId, attackerPtr, successful, sourceType, charged);
+                    const bool light = target.getClass().isNpc() && target != MWMechanics::getPlayer()
+                        && Settings::game().mBrutalEnabled && attackerPtr == MWMechanics::getPlayer()
+                        && sourceType == MWMechanics::DamageSourceType::Melee && !charged;
+                    const bool allowReaction = stats.mBrutalHitReaction.allows(weak, light,
+                        MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
+                    target.getClass().onHit(target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak);
                     const float healthDamage = std::max(0.f, healthBefore - stats.getHealth().getCurrent());
                     if (worldBlood && successful && aliveBefore && healthDamage > 0.f)
                     {
@@ -1636,6 +1653,7 @@ namespace MWLua
                         lua->protectedCall([&](LuaUtil::LuaView& view) {
                             sol::table receipt = view.newTable();
                             receipt["attackId"] = attackId;
+                            receipt["allowHitReaction"] = allowReaction;
                             receipt["aliveBefore"] = aliveBefore;
                             receipt["deadAfter"] = stats.isDead();
                             receipt["actualHealthDamage"] = healthDamage;

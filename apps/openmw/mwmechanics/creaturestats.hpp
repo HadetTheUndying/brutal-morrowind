@@ -13,6 +13,7 @@
 #include "aisequence.hpp"
 #include "aisetting.hpp"
 #include "brutalstamina.hpp"
+#include "brutalhitreaction.hpp"
 #include "drawstate.hpp"
 #include "magiceffects.hpp"
 #include "spells.hpp"
@@ -185,6 +186,7 @@ namespace MWMechanics
         bool mBrutalGuardBreakingAttack = false; // Latched when the NPC chooses its next attack.
         int mBrutalGuardBlocks = 0;
         BrutalStamina::State mBrutalStamina;
+        BrutalHitReaction::State mBrutalHitReaction;
         int mBrutalCounterPhase = 0;
         unsigned mBrutalCounterRequests = 0;
         unsigned mBrutalCounterStarts = 0;

@@ -94,7 +94,7 @@ local function tryKick()
     if cooldown > 0 then lastResult = 'cooldown'; return false, lastResult end
     -- Dark Messiah refuses a kick below its stamina reserve; the cost is paid on impact.
     local fatigue = types.Actor.stats.dynamic.fatigue(self)
-    if settings.get('staminaEnabled') and fatigue.current < fatigue.base * C.kickStaminaNeeded / C.staminaMax then
+    if types.Actor.isAttackExhausted(self) or (settings.get('staminaEnabled') and fatigue.current < fatigue.base * C.kickStaminaNeeded / C.staminaMax) then
         lastResult = 'exhausted'
         ui.showMessage('Too exhausted to kick')
         return false, lastResult
@@ -134,6 +134,7 @@ end
 -- Both a foot strike and slide contact use the same hit and native launch receipt.
 -- Only the slide requests an unconditional ordinary knockdown on level ground.
 local function strikeActor(target, direction, slide, chargeStamina)
+    if types.Actor.isAttackExhausted(self) then return false end
     if not slide or chargeStamina then payKick(C.kickStaminaNpc) end
     local superKickId
     -- A slide only trips; its adrenaline is reserved for the sword finisher.
@@ -172,7 +173,7 @@ end
 
 -- Shield bash: attack while the shield is raised. The guard stays up throughout.
 local function tryBash()
-    if not settings.get('shieldBashEnabled') then return false end
+    if not settings.get('shieldBashEnabled') or types.Actor.isAttackExhausted(self) then return false end
     local equipped=types.Actor.getEquipment(self)
     local shield=equipped[types.Actor.EQUIPMENT_SLOT.CarriedLeft]
     if not shield or not types.Armor.objectIsInstance(shield)then return false end
@@ -209,6 +210,7 @@ local function updateBash(dt, scale)
     bashWindup = bashWindup - dt / scale
     if bashWindup > 0 then return end
     bashWindup = nil
+    if types.Actor.isAttackExhausted(self) then return end
     local target, direction = chooseTarget()
     bashes = bashes + 1
     if not target then return end
@@ -329,8 +331,7 @@ return {
                 local fatigue = types.Actor.stats.dynamic.fatigue(self)
                 if fatigue.current < fatigue.base * C.kickStaminaNpc / C.staminaMax then return false end
             end
-            strikeActor(target, direction:normalize(), true, chargeStamina)
-            return true
+            return strikeActor(target, direction:normalize(), true, chargeStamina) ~= false
         end,
         status = function() return {cooldown = cooldown, result = lastResult, strikes = strikes,
             physicsAvailable = physicsAvailable, superKickAvailable = superKickAvailable,

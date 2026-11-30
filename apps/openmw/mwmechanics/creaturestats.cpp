@@ -564,6 +564,7 @@ namespace MWMechanics
     void CreatureStats::readState(const ESM::CreatureStats& state)
     {
         mBrutalStamina = {};
+        mBrutalHitReaction = {};
         mBrutalCounterPhase = 0;
         mBrutalCounterRequests = mBrutalCounterStarts = mBrutalCounterCancellations = 0;
         mBrutalTargetPassive = 0.f;

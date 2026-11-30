@@ -797,6 +797,8 @@ namespace MWLua
             data["brutalPowered"] = brutalPowered;
             data["brutalGroundFinisher"] = brutalGroundFinisher;
             data["brutalCharged"] = brutalCharged;
+            data["brutalWeak"] = sourceType == MWMechanics::DamageSourceType::Melee
+                && !attacker.isEmpty() && MWMechanics::isBrutalWeakMeleeStrike(attacker);
             const auto& game = Settings::game();
             if (successful && isHealth && damage > 0.f && !brutalBlocked && !brutalPowered && !brutalGroundFinisher
                 && game.mBrutalEnabled && !attacker.isEmpty() && attacker == MWMechanics::getPlayer())

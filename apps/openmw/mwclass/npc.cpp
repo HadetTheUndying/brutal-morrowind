@@ -54,6 +54,7 @@
 #include "../mwworld/actionopen.hpp"
 #include "../mwworld/actiontalk.hpp"
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/customdata.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/failedaction.hpp"
@@ -800,10 +801,15 @@ namespace MWClass
     }
 
     void Npc::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
-        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool charged) const
+        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool charged, bool weak) const
     {
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
         bool wasDead = stats.isDead();
+        const bool light = ptr != MWMechanics::getPlayer() && Settings::game().mBrutalEnabled
+            && attacker == MWMechanics::getPlayer()
+            && sourceType == MWMechanics::DamageSourceType::Melee && !charged;
+        const bool allowReaction = stats.mBrutalHitReaction.allows(weak, light,
+            MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
         const bool clinchLossDamage = stats.mBrutalClinchApplyingLossDamage
             && ptr == MWMechanics::getPlayer() && stats.mBrutalClinchPhase == 4
             && attacker == stats.mBrutalClinchOpponent.ptrOrEmpty() && sourceType == MWMechanics::DamageSourceType::Melee;
@@ -888,6 +894,10 @@ namespace MWClass
             else if (stat == "fatigue")
             {
                 MWMechanics::DynamicStat<float> fatigue(getCreatureStats(ptr).getFatigue());
+                // Weak punches must not cause a fatigue knockout or leave the
+                // NPC unable to act by draining its last reserve.
+                if (weak)
+                    continue;
                 fatigue.setCurrent(fatigue.getCurrent() - damage, true);
                 stats.setFatigue(fatigue);
             }
@@ -919,8 +929,8 @@ namespace MWClass
                     * gmst.iKnockDownOddsMult->mValue.getInteger() * 0.01f
                 + gmst.iKnockDownOddsBase->mValue.getInteger();
             const float hurtFraction = Settings::game().mNpcHurtHealthFraction;
-            if (clinchLossDamage || stats.mBrutalBackstabVictim)
-                ; // The original paired loss or backstab clip already owns this hit's reaction.
+            if (!allowReaction || clinchLossDamage || stats.mBrutalBackstabVictim)
+                ; // Weak/protected hits cannot interrupt; paired clips own their own reaction.
             else if (ptr == MWMechanics::getPlayer() && !Settings::game().mPlayerHitRecovery)
                 ; // Blows never freeze the player; knockout from exhausted fatigue stays native.
             else if (ptr != MWMechanics::getPlayer() && hurtFraction > 0.f)
@@ -936,7 +946,7 @@ namespace MWClass
             // Dark Messiah's wounded NPC: a charged melee blow knocks it down (WoundedFallChance
             // 0.3), any melee blow may stagger it (WoundedStunChance 0.3). The fall is applied on
             // its next update. A kick or shield bash rolls its fall where its push lands (applyNpcKick).
-            if (hasHealthDamage && healthDamage > 0.f && !attacker.isEmpty() && !clinchLossDamage && !silentBackstabHit
+            if (allowReaction && hasHealthDamage && healthDamage > 0.f && !attacker.isEmpty() && !clinchLossDamage && !silentBackstabHit
                 && sourceType == MWMechanics::DamageSourceType::Melee && MWMechanics::isBrutalWoundedNpc(ptr)
                 && stats.mBrutalClinchOpponent.ptrOrEmpty().isEmpty())
             {
@@ -953,6 +963,9 @@ namespace MWClass
                 else if (roll < .6f)
                     stats.setHitRecovery(true);
             }
+            if (allowReaction && light && (stats.getHitRecovery() || stats.getKnockedDown()
+                    || stats.mBrutalWoundedFall.length2() > 0.f))
+                stats.mBrutalHitReaction.mLightReaction = true;
         }
 
         if (hasHealthDamage && healthDamage > 0.0f)

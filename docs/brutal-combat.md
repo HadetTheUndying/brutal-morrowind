@@ -68,6 +68,30 @@ Melee passivity and dodge-threat decisions use actual native attack activity,
 including weak attacks, a held charge and recovery, rather than raw Use input.
 Ranged and spell threat decisions and bow guard behaviour retain their existing rules.
 
+## Hit reactions and light-attack stun locks
+
+An exhausted melee strike cannot cause an NPC's small hit reaction, full-body
+stagger, wounded random stun or fall. The weakness flag belongs to the native
+contact and is carried through queued damage and its Lua receipt. Recovery or
+further fatigue spending before that action runs cannot reclassify the blow.
+Weak unarmed hits also deal no fatigue damage: draining an NPC into a living
+knockout must not bypass the reaction rule. Health damage keeps its 0.25 factor.
+
+Exhaustion also prevents kicks, shield bashes and slide trips, with an impact
+recheck for actions already winding up. Sprint/falling attacks keep their weak
+damage but skip their separate physical push/knockdown. These rules do not clear
+an existing reaction, stop the normal death handoff or replace paired finisher
+animations.
+
+Ordinary non-exhausted light attacks still hurt. A full-body damage reaction
+cannot restart while it is already playing. After a light-hit reaction ends,
+the NPC has 0.8 seconds of protection against another light-hit interruption.
+The first ordinary melee attack begun within that window remains protected
+through its recovery, capped at 2 seconds from its start. It does not grant a
+second protected attack or force an attack to start. Full charged strikes and
+kicks can still interrupt; damage continues throughout the protection window.
+Reaction state is transient and resets on loading a save.
+
 ## NPC pursuit and combat distance
 
 Armed melee NPCs keep following a retreating target during their full windup.
@@ -192,7 +216,25 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 
 ## Validation
 
-The soft-exhaustion build passed 30 first-person gameplay runs (891 checks):
+The stagger update passed 25 first-person gameplay runs (1,022 checks) on its
+final engine and Lua package, plus 45 production reaction-state schedules,
+135 fatigue models and 324 counter models. Sustained weak sword, charge, paired
+daggers, staff, spear and unarmed probes produced no hit-recovery or knockdown
+frames, including wounded NPCs and weak damage above the full-stagger threshold.
+NPCs retained their native attack hit keys during these exchanges. Controlled
+kick/bash/slide checks and real weak sprint/falling contacts also passed.
+
+A sustained high-damage light series still caused reactions, but the NPC reached
+its ordinary hit keys instead of repeatedly restarting full stagger. Normal
+charged reactions, recovery of normal strength, stamina-disabled behaviour,
+exhaustion counters with sword/mace and different shields, a restored player's
+interrupting kick, and sprint/ground-finisher regressions passed. Diagnostic
+reaction probes refill only the test NPC's health so a long series can be
+observed without killing it; some deliberately raise Strength to cross the
+10%-health full-stagger threshold. They do not establish survival against lethal
+damage or guarantee that an attempted counter hits.
+
+The preceding soft-exhaustion build passed 30 first-person gameplay runs (891 checks):
 14 combat/fatigue scenarios, two controlled active-guard cost probes, 11 weak-hit,
 recovery and stamina-disabled probes, and three sprint/ground-finisher regressions.
 Native contacts verified the 0.25 physical-damage multiplier for fast and charged

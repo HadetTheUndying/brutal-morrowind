@@ -126,6 +126,7 @@ local function update(dt)
     -- leaves health alone so that a click can still deliver the finisher.
     local finisherReady = handOwned or (settings.get('finisherEnabled') and hasHandWeapon() and I.BrutalAdrenaline
         and I.BrutalAdrenaline.status().ready)
+    if types.Actor.isAttackExhausted(self) then return end
     for id, target in pairs(candidates) do
         local speed=math.max(150,math.min(500,contactSpeed))
         -- Queue directly in this synchronized input frame, before another

@@ -126,7 +126,7 @@ namespace MWWorld
     }
 
     void Class::onHit(const Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
-        const Ptr& attacker, bool successful, const MWMechanics::DamageSourceType sourceType, bool) const
+        const Ptr& attacker, bool successful, const MWMechanics::DamageSourceType sourceType, bool, bool) const
     {
         throw std::runtime_error("class cannot be hit");
     }
