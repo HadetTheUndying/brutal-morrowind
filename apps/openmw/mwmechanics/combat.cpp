@@ -685,14 +685,16 @@ namespace MWMechanics
             // original shield-block cost instead of making shield impacts free.
             if (isBrutalWeakMeleeStrike(attacker))
                 spendBrutalBlockStamina(attacker, blocker, false, false, activeBlock);
-            else if (!Settings::game().mBrutalStamina || (!activeBlock && !adaptiveNpc))
+            else if (!Settings::game().mBrutalStamina
+                || (!activeBlock && !adaptiveNpc
+                    && !(attacker == getPlayer() && Settings::game().mBrutalEnabled)))
             {
                 fatigue.setCurrent(fatigue.getCurrent() - fatigueLoss);
                 blockerStats.setFatigue(fatigue);
             }
             else
-                spendBrutalBlockStamina(attacker, blocker,
-                    attacker.getClass().getCreatureStats(attacker).mBrutalGuardBreakingAttack, false, activeBlock);
+                spendBrutalBlockStamina(
+                    attacker, blocker, brutalGuardBreakingAttack(attacker, attackStrength), false, activeBlock);
 
             if (activeBlock)
             {

@@ -175,6 +175,10 @@ namespace MWMechanics
             throw std::runtime_error("dynamic stat index is out of range");
 
         mDynamic[index] = value;
+        // Synchronize on the main-thread stat write, including Lua's queued
+        // changes and Restore Fatigue. Read-only queries must not change it.
+        if (index == 2)
+            BrutalStamina::updateExhaustion(mBrutalStamina, value.getCurrent(), value.getBase());
 
         if (index == 0 && mDynamic[index].getCurrent() < 1)
         {

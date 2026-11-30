@@ -801,13 +801,13 @@ namespace MWClass
     }
 
     void Npc::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
-        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool charged, bool weak) const
+        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool charged, bool weak, bool specialMelee) const
     {
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
         bool wasDead = stats.isDead();
         const bool light = ptr != MWMechanics::getPlayer() && Settings::game().mBrutalEnabled
             && attacker == MWMechanics::getPlayer()
-            && sourceType == MWMechanics::DamageSourceType::Melee && !charged;
+            && sourceType == MWMechanics::DamageSourceType::Melee && !charged && !specialMelee;
         const bool allowReaction = stats.mBrutalHitReaction.allows(weak, light,
             MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
         const bool clinchLossDamage = stats.mBrutalClinchApplyingLossDamage
@@ -1163,7 +1163,10 @@ namespace MWClass
             // Morrowind's encumbrance, run and fatigue terms. No magic-only cap.
             float bonus = mageffects.getOrDefault(ESM::MagicEffect::Jump).getMagnitude() * 64.f;
             bonus *= encumbranceTerm;
-            if (stats.getStance(MWMechanics::CreatureStats::Stance_Run))
+            const bool running = stats.mBrutalGait != MWPhysics::PlayerKinetics::Gait_Stance
+                ? stats.mBrutalGait != MWPhysics::PlayerKinetics::Gait_Walk
+                : stats.getStance(MWMechanics::CreatureStats::Stance_Run);
+            if (running)
                 bonus *= gmst.fJumpRunMultiplier->mValue.getFloat();
             bonus *= stats.getFatigueTerm();
             return MWPhysics::PlayerKinetics::jumpSpeed(stats.getSkill(ESM::Skill::Acrobatics).getModified())

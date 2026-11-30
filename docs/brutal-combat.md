@@ -10,8 +10,11 @@ imports from 0.3.2 and 0.3.3 can be reused when updating the package.
 With kinetic movement, ordinary jumps keep the existing Acrobatics curve.
 Jump spells add Morrowind's magical contribution to that base velocity:
 `64 * Jump * encumbranceTerm * runMultiplier * fatigueTerm / 3`, using the
-existing GMSTs and actor state. The previous `2 * Jump` bonus and its +580 cap
-are removed. Magical levitation uses the same speed calculation as the native
+existing GMSTs and actor state. With kinetic movement, the run term follows
+the selected walk/run/sprint gait rather than the vanilla Always Run flag.
+Vanilla `fJumpRunMultiplier` is 1.0, so this distinction matters when content
+changes that multiplier. The previous `2 * Jump` bonus and its +580 cap are
+removed. Magical levitation uses the same speed calculation as the native
 levitation branch, so effect magnitude, Speed and encumbrance apply in both
 movement modes. Ordinary ground gaits retain their kinetic speed rules.
 
@@ -24,7 +27,9 @@ or camera; the corresponding first-person shadow mirrors the pose. After the
 effect ends, the real controller resumes ownership of falling and landing.
 Without levitation the extra rotations are disabled. Third-person actors keep
 their normal animation selection. Existing jump clips suffice; no reimport is
-required. Water Walking continues to use native water-surface collision.
+required. Activating levitation during a jump landing replaces the old marker
+range with the full takeoff-to-stop range before holding the airborne pose.
+Water Walking continues to use native water-surface collision.
 
 ## Melee fatigue and repeated blocked attacks
 
@@ -68,8 +73,9 @@ A guard contact replaces the ordinary stroke fee with its existing guard price;
 only the difference is charged at contact, so the two prices never add together.
 The same stroke's follow-through targets pay no second attacker fee. Classic
 probabilistic shield blocks with melee geometry disabled use the same replacement
-accounting and weak-hit exemption. Their incidental light-block price remains
-2/9 of attacker base fatigue; a charged guard-breaking block remains 1/3.
+accounting and weak-hit exemption. Geometric contacts with a lowered shield
+also keep that accounting when NPC AI tweaks are disabled. Their incidental
+light-block price remains 2/9 of attacker base fatigue; a charged guard-breaking block remains 1/3.
 
 At zero fatigue the player can still start and chain melee attacks, including
 held charges. These exhausted strikes deal 25% of their ordinary physical damage
@@ -83,8 +89,11 @@ successful scripted finishers retain their existing effects.
 Exhaustion persists until 15% of base maximum fatigue has recovered. Weak attacks
 still suppress natural recovery, so continuous spam cannot restore full strength;
 the player must pause or use Restore Fatigue. Switching equipment does not clear
-the reserve. Depletion from sprinting or an incidental lowered-shield interception
-also counts. Non-exhausted charged guard-breaking contacts retain their one-third
+the reserve. Fatigue writes synchronize the exhaustion latch immediately,
+including regeneration, sprint depletion and Restore Fatigue. A recovered
+strong stroke can spend below 15% without starting another exhaustion episode
+unless it reaches zero; strength snapshots remain per stroke. Depletion from
+sprinting or an incidental lowered-shield interception also counts. Non-exhausted charged guard-breaking contacts retain their one-third
 attacker cost. The exhaustion rule adds no UI message and is bypassed by god mode.
 
 NPC melee defensive costs are multiplied by 0.85. Block skill still scales
@@ -139,7 +148,9 @@ it does not cancel an existing attack just to produce an immediate block.
 A ready missile threat is remembered for 0.35 seconds after aim leaves, avoiding
 frame-by-frame shield flicker. Stowing/changing the weapon or losing the ability
 to defend resets the context. Each NPC has its own timer, so moving aim to another
-defender starts that defender's reaction independently.
+defender starts that defender's reaction independently. Melee exhaustion only
+suppresses melee pressure guards; it does not suppress defence against an
+aimed bow, crossbow or thrown weapon.
 
 Missile-owned guards use this short threat memory rather than inheriting the
 2.4-second melee guard hold. Existing melee guards keep their ordinary pacing,
@@ -170,6 +181,11 @@ The first ordinary melee attack begun within that window remains protected
 through its recovery, capped at 2 seconds from its start. It does not grant a
 second protected attack or force an attack to start. Full charged strikes and
 kicks can still interrupt; damage continues throughout the protection window.
+Kick and shield-bash tags are carried through native damage and feedback,
+so these special contacts neither count as light spam nor create its protection
+window. They keep their own damage and wounded-impact rules: exempting the
+reaction does not mark them as charged weapon blows. Weakness still forbids
+a new reaction even for a tagged special contact.
 Reaction state is transient and resets on loading a save.
 
 ## NPC pursuit and combat distance
@@ -249,6 +265,8 @@ clears that momentum. Actor and world collisions and the existing melee contact
 checks still determine travel and hits. Reloading or changing the first-person
 animation set also clears the discarded combo, releasing movement input and
 natural fatigue recovery even if the combo option itself stays enabled.
+Teleporting cancels ground rushes and all falling-combo phases before the
+arrival update can apply another combo impulse or hit.
 
 The original movement events (2136) differ from swing sounds (2107) and weapon
 contacts (2102/2139). Their times are recovered relative to the existing recipe
@@ -301,6 +319,18 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The follow-up Gemini review fixes passed 33 first-person gameplay runs
+(2,031 checks) and 645 production-helper scenarios on the final Linux build.
+Controls against the preceding engine and isolated content overrides expose
+the original failures. Cases include exhausted bow/crossbow/thrown preparation, exact fatigue
+recovery/depletion frames, both shield-contact modes with NPC AI off, kick/bash
+reactions inside a light-protection window, teleport during rush and all three
+falling phases, gait/run-flag combinations with Jump, and levitation activated
+after landing has already started. A test-only `fJumpRunMultiplier = 1.2` exposes
+the gait difference masked by the installed value 1.0. The short-clinch
+hypothesis is rejected: its public duration minimum 0.5 s exceeds the 0.2 s
+shoulder entry. No clinch timing or balance constants are changed for it.
 
 The independent post-0.3.3 review corrections passed 27 isolated first-person
 gameplay runs (1,817 checks), with selected PNGs and native state/impact logs. Four

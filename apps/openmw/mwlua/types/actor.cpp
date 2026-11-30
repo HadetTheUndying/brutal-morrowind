@@ -1255,6 +1255,8 @@ namespace MWLua
             result["knockedDown"] = stats.getKnockedDown();
             result["groundFinisherVictim"] = stats.mBrutalGroundFinisherVictim;
             result["rushing"] = stats.mBrutalRushing;
+            result["kineticGait"] = stats.mBrutalGait;
+            result["runStance"] = stats.getStance(MWMechanics::CreatureStats::Stance_Run);
             result["fatigue"] = stats.getFatigue().getCurrent();
             result["maximumFatigue"] = stats.getFatigue().getModified();
             result["fastPressure"] = stats.mBrutalFastPressure;
@@ -1587,6 +1589,7 @@ namespace MWLua
                 sol::table attack = context.sol().create_table();
                 for (const char* field : { "attacker", "weapon", "sourceType", "successful", "brutalAttackId",
                          "brutalGroundFinisher", "brutalPowered", "brutalBlocked", "brutalAttackType", "brutalWeak", "brutalCharged",
+                         "brutalKick", "brutalBash",
                          "brutalShieldRush", "brutalHeadHit", "brutalWaistHit", "brutalSlideAttack", "brutalLegHit",
                          "brutalLegsAllowed", "brutalClosestArm", "brutalImpactDirection", "brutalAimDirection" })
                     attack[field] = options.get<sol::object>(field);
@@ -1598,7 +1601,10 @@ namespace MWLua
                     successful = options.get<bool>("successful"), sourceType = sourceType, lethalVelocity, lethalPoint,
                     worldBlood = physical && !options.get_or("brutalBlocked", false), impact, impactDirection,
                     powered = options.get_or("brutalPowered", false),
-                    attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false), receiptAttack = std::move(receiptAttack),
+                    attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false),
+                    specialMelee = options.get_or("brutalKick", false)
+                        || options.get<sol::optional<std::string>>("brutalBash").has_value(),
+                    receiptAttack = std::move(receiptAttack),
                     serializer = context.mSerializer, lua = context.mLua, manager = context.mLuaManager] {
                     MWWorld::Ptr attackerPtr;
                     if (attacker)
@@ -1611,10 +1617,11 @@ namespace MWLua
                     const float maximumHealth = stats.getHealth().getModified();
                     const bool light = target.getClass().isNpc() && target != MWMechanics::getPlayer()
                         && Settings::game().mBrutalEnabled && attackerPtr == MWMechanics::getPlayer()
-                        && sourceType == MWMechanics::DamageSourceType::Melee && !charged;
+                        && sourceType == MWMechanics::DamageSourceType::Melee && !charged && !specialMelee;
                     const bool allowReaction = stats.mBrutalHitReaction.allows(weak, light,
                         MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
-                    target.getClass().onHit(target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak);
+                    target.getClass().onHit(
+                        target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak, specialMelee);
                     const float healthDamage = std::max(0.f, healthBefore - stats.getHealth().getCurrent());
                     if (worldBlood && successful && aliveBefore && healthDamage > 0.f)
                     {

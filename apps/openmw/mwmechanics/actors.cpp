@@ -936,12 +936,8 @@ namespace MWMechanics
                 && actor->second->getCharacterController().isBrutalMeleeAttackActive();
             recoveryDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking,
                 MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime(), duration);
-            if (brutalStamina && fatigue.getCurrent() <= 0.f
-                && !MWBase::Environment::get().getWorld()->getGodModeState())
-                stats.mBrutalStamina.mExhausted = true;
-            if (stats.mBrutalStamina.mExhausted
-                && fatigue.getCurrent() >= std::max(0.f, fatigue.getBase()) * BrutalStamina::ExhaustionReserve)
-                stats.mBrutalStamina.mExhausted = false;
+            if (brutalStamina && !MWBase::Environment::get().getWorld()->getGodModeState())
+                BrutalStamina::updateExhaustion(stats.mBrutalStamina, fatigue.getCurrent(), fatigue.getBase());
         }
         else
             stats.mBrutalStamina = {};

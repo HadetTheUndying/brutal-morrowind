@@ -3,6 +3,8 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    Combat and AI: Keep aimed-missile shield defence available against an exhausted player. Synchronize exhaustion on fatigue writes and recovered strikes; preserve kick/bash reaction strength without classifying them as charged weapon attacks. Apply replacement costs to incidental geometric shield blocks with NPC AI tweaks disabled. Cancel rush and falling combos on teleport.
+    Movement: Use the selected kinetic gait for Jump's run multiplier. Restart the full levitation leg entry when an existing jump state belongs to landing.
     Combat: Cancel discarded rushes on animation-set reload and release ground-finisher victims immediately on paralysis or teleport. Charge RNG-missed melee swings for their actual windup; route classic shield blocks through the same replacement fatigue rules. Exhausted hits cannot stagger or fatigue-knockout creatures, and a kick exhausted during windup cannot impulse props or corpses.
     AI and animation: Ignore weapon equip animations when detecting aimed missile attacks, keep exhaustion-counter consumption across sheathing, and exclude lockpicks/probes from melee activity. Fade a cancelled dagger clinch's shoulder attachment from its actual entry weight.
     Movement: Add the native magical Jump bonus to the existing kinetic Acrobatics jump without a separate magic cap. Restore levitation speed scaling with effect strength, Speed and encumbrance. First-person levitation legs hold the airborne jump pose with subtle independent sway, while hands remain available and normal falling/landing resumes on expiry.

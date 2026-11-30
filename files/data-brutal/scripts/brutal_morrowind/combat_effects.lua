@@ -251,7 +251,8 @@ return {
             if data.allowHitReaction ~= false and not (attack and attack.brutalWeak) and settings.get('npcStagger') and hasStagger and stagger and damage > 0 and not data.deadAfter
                 and not types.Player.objectIsInstance(self)
                 and damage >= HEAVY_HIT_FRACTION * types.Actor.stats.dynamic.health(self).base then
-                local light = types.NPC.objectIsInstance(self) and attack and attack.sourceType == 'melee' and not attack.brutalCharged
+                local light = types.NPC.objectIsInstance(self) and attack and attack.sourceType == 'melee'
+                    and not attack.brutalCharged and not attack.brutalKick and not attack.brutalBash
                     and attack.attacker and types.Player.objectIsInstance(attack.attacker)
                 if stagger(self, light == true) then heavyStaggers = heavyStaggers + 1 end
             end

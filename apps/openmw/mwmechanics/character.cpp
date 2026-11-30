@@ -3822,6 +3822,7 @@ namespace MWMechanics
                 if (cls.getCreatureStats(mPtr).mBrutalSlideAttack)
                     cancelAttackForKick();
                 cancelBrutalSlide();
+                cancelBrutalCombo();
             }
             mSmoothedSpeed = osg::Vec2f();
             world->clearActorExternalVelocity(mPtr);

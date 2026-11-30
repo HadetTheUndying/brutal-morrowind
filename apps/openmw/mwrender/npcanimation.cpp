@@ -2224,8 +2224,13 @@ namespace MWRender
                 priority[BoneGroup_LowerBody] = lowerPriority < std::numeric_limits<int>::max()
                     ? lowerPriority + 1 : lowerPriority;
                 auto found = body.mStates.find(levitationGroup);
-                if (found == body.mStates.end())
+                if (found == body.mStates.end() || found->second.mStartKey != "start"
+                    || found->second.mStopKey != "stop")
                 {
+                    // A reused jump may still own only the landing segment.
+                    // Replace it locally without notifying the real controller.
+                    if (found != body.mStates.end())
+                        body.mStates.erase(found);
                     body.play(levitationGroup, priority, BlendMask_LowerBody, false, 0.f, "start", "stop", 0.f, 0, false);
                     found = body.mStates.find(levitationGroup);
                 }

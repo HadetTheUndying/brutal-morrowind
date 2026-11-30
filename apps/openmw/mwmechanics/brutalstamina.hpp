@@ -30,13 +30,20 @@ namespace MWMechanics::BrutalStamina
         return current <= 0.f || (state.mExhausted && current < std::max(0.f, maximum) * ExhaustionReserve);
     }
 
+    inline bool updateExhaustion(State& state, float current, float maximum)
+    {
+        state.mExhausted = exhausted(state, current, maximum);
+        return state.mExhausted;
+    }
+
     inline void beginStrike(State& state, bool weak)
     {
         state.mGuardCostPaid = false;
         state.mSwingCost = 0.f;
         state.mExhaustedStrike = weak;
-        if (weak)
-            state.mExhausted = true;
+        // A strong snapshot also ends a recovered episode before its cost
+        // can take the reserve below 15% again without reaching zero.
+        state.mExhausted = weak;
     }
 
     inline float blockSkillMultiplier(float skill)

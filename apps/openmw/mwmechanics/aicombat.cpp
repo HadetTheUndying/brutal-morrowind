@@ -1534,8 +1534,8 @@ namespace MWMechanics
                 mAttackCooldown = std::min(mAttackCooldown, .25f);
             }
         }
-        else if (!mDmCounter.active() && !targetExhausted && available && target == getPlayer()
-            && ((hasMeleeDrawn(target) && stats.mBrutalFastPressure >= 2
+        else if (!mDmCounter.active() && available && target == getPlayer()
+            && ((!targetExhausted && hasMeleeDrawn(target) && stats.mBrutalFastPressure >= 2
                     && now - stats.mBrutalLastFastPressureAt <= 1.8 && now >= stats.mBrutalGuardReactAt)
                 || missileThreat)
             && now >= stats.mBrutalGuardCooldownUntil
