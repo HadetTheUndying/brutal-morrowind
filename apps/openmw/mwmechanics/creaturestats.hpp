@@ -180,6 +180,9 @@ namespace MWMechanics
         double mBrutalLastFastPressureAt = -1e9;
         double mBrutalGuardReactAt = 0.0;
         bool mBrutalNpcGuardRequested = false;
+        bool mBrutalMissileAimed = false;
+        bool mBrutalMissileGuard = false;
+        double mBrutalMissileReadyAt = 0.;
         double mBrutalGuardUntil = 0.0;
         double mBrutalGuardCooldownUntil = 0.0;
         double mBrutalGuardBrokenUntil = 0.0;

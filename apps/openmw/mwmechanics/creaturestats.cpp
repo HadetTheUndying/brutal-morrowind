@@ -565,6 +565,8 @@ namespace MWMechanics
     {
         mBrutalStamina = {};
         mBrutalHitReaction = {};
+        mBrutalMissileAimed = mBrutalMissileGuard = false;
+        mBrutalMissileReadyAt = 0.;
         mBrutalCounterPhase = 0;
         mBrutalCounterRequests = mBrutalCounterStarts = mBrutalCounterCancellations = 0;
         mBrutalTargetPassive = 0.f;

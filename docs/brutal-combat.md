@@ -66,7 +66,32 @@ passive guard cycle. Ordinary defence still keeps its 2.4-second cap.
 
 Melee passivity and dodge-threat decisions use actual native attack activity,
 including weak attacks, a held charge and recovery, rather than raw Use input.
-Ranged and spell threat decisions and bow guard behaviour retain their existing rules.
+Ranged and spell attack cadence retains its existing rules. Shield responses to
+player missiles use the aim and reaction rules below.
+
+## Shield response to aimed player missiles
+
+A melee NPC with a usable equipped shield reacts to a player preparing a ranged
+or thrown attack only when the aim line crosses that NPC's padded body envelope.
+The check includes pitch, solid cover, a nearer actor on the same line and the
+NPC's front hemisphere. It uses the shooter's projectile orientation and camera
+origin; merely carrying an idle bow or drawing it while looking elsewhere does
+not open a missile guard. A shield hidden by a two-handed weapon is unavailable.
+
+Continuous aim starts a reaction timer sampled once per episode between 0.25
+and 0.45 simulation seconds. Brief interrupted glances do not accumulate. After
+the deadline, the NPC can raise its shield when its ordinary animation permits;
+it does not cancel an existing attack just to produce an immediate block.
+A ready missile threat is remembered for 0.35 seconds after aim leaves, avoiding
+frame-by-frame shield flicker. Stowing/changing the weapon or losing the ability
+to defend resets the context. Each NPC has its own timer, so moving aim to another
+defender starts that defender's reaction independently.
+
+Missile-owned guards use this short threat memory rather than inheriting the
+2.4-second melee guard hold. Existing melee guards keep their ordinary pacing,
+and old melee-contact pressure cannot start a new guard after the player switches
+to a missile weapon. Arrow flight, physical shield coverage, damage, defensive
+fatigue costs and the existing ranged NPC movement rules are unchanged.
 
 ## Hit reactions and light-attack stun locks
 
@@ -216,7 +241,17 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 
 ## Validation
 
-The stagger update passed 25 first-person gameplay runs (1,022 checks) on its
+The aimed-missile guard update passed 23 first-person bow/shield scenarios and
+eight melee/sprint/ground-finisher regressions (31 runs, 544 checks) on its final
+build. Cases cover off-target/vertical aim, idle bow, brief glimpses, reacquisition,
+cover insertion/removal, target changes and a foreground NPC occluding another.
+Imperial, tower and chitin shields, sword/mace grips, a hidden two-handed shield,
+missing shield, crossbow and thrown preparation, and 30/60/144 FPS caps were used.
+Real native arrows were stopped by the raised tower and chitin shield surfaces.
+The production aim/state helper passed 15 timing schedules across FPS and reaction
+delays, with separate geometry, cancellation, lowering and reset assertions.
+
+The preceding stagger update passed 25 first-person gameplay runs (1,022 checks) on its
 final engine and Lua package, plus 45 production reaction-state schedules,
 135 fatigue models and 324 counter models. Sustained weak sword, charge, paired
 daggers, staff, spear and unarmed probes produced no hit-recovery or knockdown

@@ -143,11 +143,10 @@ namespace MWMechanics
                 : target.getClass().getCreatureStats(target).getAttackingOrSpell();
         }
 
-        bool drawsMissile(const MWWorld::Ptr& target)
+        bool hasMissileDrawn(const MWWorld::Ptr& target)
         {
             if (!target.getClass().hasInventoryStore(target)
-                || target.getClass().getCreatureStats(target).getDrawState() != DrawState::Weapon
-                || !MWBase::Environment::get().getMechanicsManager()->isAttackingOrSpell(target))
+                || target.getClass().getCreatureStats(target).getDrawState() != DrawState::Weapon)
                 return false;
             const auto& inventory = target.getClass().getInventoryStore(target);
             const auto weapon = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
@@ -164,6 +163,39 @@ namespace MWMechanics
             const auto& inventory = actor.getClass().getInventoryStore(actor);
             const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
             return left != inventory.end() && isShield(*left);
+        }
+
+        bool aimsMissileAt(const MWWorld::Ptr& shooter, const MWWorld::Ptr& defender)
+        {
+            const auto world = MWBase::Environment::get().getWorld();
+            const auto origin = getMeleeAim(shooter).first;
+            const auto& rotation = shooter.getRefData().getPosition().rot;
+            // Match WeaponAnimation::releaseArrow's world-space orientation.
+            const osg::Quat orientation = osg::Quat(rotation[0], osg::Vec3f(-1, 0, 0))
+                * osg::Quat(rotation[2], osg::Vec3f(0, 0, -1));
+            const osg::Vec3f direction = orientation * osg::Vec3f(0, 1, 0);
+            const auto position = defender.getRefData().getPosition().asVec3();
+            const float yaw = defender.getRefData().getPosition().rot[2];
+            const osg::Vec3f forward(std::sin(yaw), std::cos(yaw), 0.f);
+            if ((origin - position) * forward <= 0.f)
+                return false;
+            const auto half = world->getHalfExtents(defender, true);
+            const float radius = std::max(half.x(), half.y()) + 12.f;
+            const osg::Vec3f minimum = position - osg::Vec3f(radius, radius, 8.f);
+            const osg::Vec3f maximum = position + osg::Vec3f(radius, radius, half.z() * 2.f + 12.f);
+            if (!BrutalMissileGuard::aimsAtBody(origin, direction, minimum, maximum))
+                return false;
+            // A nearer actor or solid cover can own the aim even though both
+            // opponents fall on the same line. Recheck this ray without the AI's
+            // slower general LOS cache.
+            const auto center = position + osg::Vec3f(0, 0, half.z());
+            const float distance = (center - origin) * direction;
+            if (distance <= 0.f)
+                return false;
+            constexpr int mask = MWPhysics::CollisionType_World | MWPhysics::CollisionType_HeightMap
+                | MWPhysics::CollisionType_Door | MWPhysics::CollisionType_Actor | MWPhysics::CollisionType_Dynamic;
+            const auto hit = world->getRayCasting()->castRay(origin, origin + direction * distance, { shooter }, {}, mask);
+            return !hit.mHit || hit.mHitObject == defender;
         }
 
         bool hasShield(const MWWorld::Ptr& actor)
@@ -347,6 +379,8 @@ namespace MWMechanics
             actorStats.mBrutalFastPressure = 0;
             storage.mDmCounter = {};
             storage.mDmCounterTarget = {};
+            storage.mDmMissile = {};
+            storage.mDmMissileGuard = storage.mDmMissileAimed = false;
             storage.publishCounterState(actor);
         };
         // No combat for dead creatures
@@ -1394,6 +1428,9 @@ namespace MWMechanics
         stats.mBrutalCounterStarts = mDmCounter.mStarts;
         stats.mBrutalCounterCancellations = mDmCounter.mCancellations;
         stats.mBrutalTargetPassive = mDmTargetPassive;
+        stats.mBrutalMissileAimed = mDmMissileAimed;
+        stats.mBrutalMissileGuard = mDmMissileGuard;
+        stats.mBrutalMissileReadyAt = mDmMissile.mReadyAt;
     }
 
     void AiCombatStorage::updateDarkMessiah(float duration, const MWWorld::Ptr& actor,
@@ -1416,6 +1453,8 @@ namespace MWMechanics
             mDmTargetGuardTime = 0.f;
             mDmCounter = {};
             mDmCounterTarget = {};
+            mDmMissile = {};
+            mDmMissileGuard = mDmMissileAimed = false;
             publishCounterState(actor);
             return;
         }
@@ -1423,15 +1462,24 @@ namespace MWMechanics
         const bool exhausted = Settings::game().mBrutalStamina && stats.getFatigue().getCurrent() <= 0.f;
         const bool able = !stats.isDead() && !stats.isParalyzed() && !stats.getKnockedDown()
             && !stats.mBrutalClinchActive && now >= stats.mBrutalGuardBrokenUntil && !exhausted && mLOS;
-        // A shield bearer covers itself from a player it sees drawing a bow or winding up a throw, at any range.
-        const bool missileThreat = able && target == getPlayer() && MWMechanics::physicalProjectiles()
-            && carriesShield(actor) && drawsMissile(target);
-        const bool available = (able && getDistanceToBounds(actor, target) <= mAttackRange + 48.f) || missileThreat;
         if (mDmCounterTarget.ptrOrEmpty() != target)
         {
             mDmCounter = {};
             mDmCounterTarget = MWWorld::SafePtr(target);
+            mDmMissile = {};
+            mDmMissileGuard = false;
         }
+        const bool missileEligible = able && target == getPlayer() && MWMechanics::physicalProjectiles()
+            && carriesShield(actor) && !holdsTwoHanded(actor) && hasMissileDrawn(target);
+        mDmMissileAimed = missileEligible
+            && MWBase::Environment::get().getMechanicsManager()->isAttackingOrSpell(target)
+            && aimsMissileAt(target, actor);
+        double reaction = BrutalMissileGuard::ReactionMin;
+        if (mDmMissileAimed && mDmMissile.mAimedSince < 0.)
+            reaction += (BrutalMissileGuard::ReactionMax - BrutalMissileGuard::ReactionMin)
+                * Misc::Rng::rollClosedProbability(MWBase::Environment::get().getWorld()->getPrng());
+        const bool missileThreat = mDmMissile.update(missileEligible, mDmMissileAimed, now, reaction);
+        const bool available = (able && getDistanceToBounds(actor, target) <= mAttackRange + 48.f) || missileThreat;
         const bool targetExhausted = hasMeleeDrawn(target) && isBrutalMeleeExhausted(target);
         const bool counterAble = able && !stats.getHitRecovery() && !stats.mBrutalBackstabVictim
             && !stats.mBrutalGroundFinisherVictim;
@@ -1460,6 +1508,8 @@ namespace MWMechanics
         mDmTargetGuardTime = observingGuard
             ? std::min(mDmTargetGuardTime + duration, static_cast<float>(now - targetStats.mBrutalBlockRaisedAt))
             : 0.f;
+        if (!stats.mBrutalNpcGuardRequested)
+            mDmMissileGuard = false;
         if (stats.mBrutalNpcGuardRequested)
         {
             // A visible windup/release is still pressure even after the player
@@ -1468,24 +1518,30 @@ namespace MWMechanics
             const bool incomingAttack
                 = MWBase::Environment::get().getMechanicsManager()->isAttackingOrSpell(target);
             if (missileThreat)
-                stats.mBrutalGuardUntil = std::max(stats.mBrutalGuardUntil, now + .6);
-            else if (!available || now >= stats.mBrutalGuardUntil
+            {
+                mDmMissileGuard = true;
+                stats.mBrutalGuardUntil = now + BrutalMissileGuard::LowerDelay;
+            }
+            else if (mDmMissileGuard || !available || now >= stats.mBrutalGuardUntil
                 || (now - stats.mBrutalLastFastPressureAt > 1.2 && !incomingAttack))
             {
                 stats.mBrutalNpcGuardRequested = false;
-                stats.mBrutalGuardCooldownUntil = std::max(stats.mBrutalGuardCooldownUntil, now + .8);
+                stats.mBrutalGuardCooldownUntil = std::max(stats.mBrutalGuardCooldownUntil,
+                    now + (mDmMissileGuard ? .25 : .8));
+                mDmMissileGuard = false;
                 mAttackCooldown = std::min(mAttackCooldown, .25f);
             }
         }
         else if (!mDmCounter.active() && !targetExhausted && available && target == getPlayer()
-            && ((stats.mBrutalFastPressure >= 2 && now - stats.mBrutalLastFastPressureAt <= 1.8
-                    && now >= stats.mBrutalGuardReactAt)
+            && ((hasMeleeDrawn(target) && stats.mBrutalFastPressure >= 2
+                    && now - stats.mBrutalLastFastPressureAt <= 1.8 && now >= stats.mBrutalGuardReactAt)
                 || missileThreat)
             && now >= stats.mBrutalGuardCooldownUntil
             && characterController.readyToStartBrutalGuard())
         {
             stats.mBrutalNpcGuardRequested = true;
-            stats.mBrutalGuardUntil = now + 2.4;
+            mDmMissileGuard = missileThreat;
+            stats.mBrutalGuardUntil = now + (missileThreat ? BrutalMissileGuard::LowerDelay : 2.4);
             stats.mBrutalFastPressure = 0;
             mAttack = false;
             stats.setAttackingOrSpell(false);

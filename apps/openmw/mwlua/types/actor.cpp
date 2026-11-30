@@ -1259,6 +1259,9 @@ namespace MWLua
             result["maximumFatigue"] = stats.getFatigue().getModified();
             result["fastPressure"] = stats.mBrutalFastPressure;
             result["guardRequested"] = stats.mBrutalNpcGuardRequested;
+            result["missileAimed"] = stats.mBrutalMissileAimed;
+            result["missileGuard"] = stats.mBrutalMissileGuard;
+            result["missileReadyAt"] = stats.mBrutalMissileReadyAt;
             result["guardUntil"] = stats.mBrutalGuardUntil;
             result["guardCooldownUntil"] = stats.mBrutalGuardCooldownUntil;
             result["guardBrokenUntil"] = stats.mBrutalGuardBrokenUntil;
