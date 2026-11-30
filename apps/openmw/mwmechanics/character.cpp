@@ -1319,6 +1319,7 @@ namespace MWMechanics
     void CharacterController::detachAnimation()
     {
         cancelBackstab(false);
+        cancelGroundFinisher();
         if (mAnimation)
         {
             persistAnimationState();
