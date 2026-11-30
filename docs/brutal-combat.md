@@ -32,7 +32,8 @@ With Brutal stamina enabled, natural fatigue recovery pauses for both player
 and NPC melee windups, held charges, strikes and animation recovery. It resumes
 0.35 seconds after the attack ends or is cancelled. The delay uses simulation
 time and integrates partial frames. Sprint spending still applies during an
-attack; Restore Fatigue effects remain separate from natural recovery.
+attack; Restore Fatigue effects remain separate from natural recovery. Lockpicks
+and probes are tools, so their use does not pause melee recovery.
 
 Each executed player melee stroke, including a miss, spends fatigue using the
 actual striking weapon's weight `W`. Its base fraction is
@@ -40,7 +41,9 @@ actual striking weapon's weight `W`. Its base fraction is
 `b` each; later quick strokes cost
 `min(0.045, b * min(1.6, 1 + 0.08 * max(0, n - 4)))`. Charges cost
 `min(0.045, b * (1 + 0.75 * clamp(strength, 0, 1)))`, without the quick-series
-multiplier. A full charge therefore costs up to 1.75 times the base price.
+multiplier. A full charge therefore costs up to 1.75 times the base price. A failed vanilla
+accuracy roll retains that performed charge for the fee while still dealing no
+hit damage.
 All these fractions use the player's base maximum fatigue; any ordinary stroke
 costs at most 4.5%, below the cheapest 5% guard contact. An empty hand uses weight
 zero. NPC ordinary attack costs retain their vanilla formula.
@@ -63,7 +66,10 @@ for their own contact. The blocked counter is separate from the ordinary quick
 counter: open hits and misses do not raise the first blocked-contact price.
 A guard contact replaces the ordinary stroke fee with its existing guard price;
 only the difference is charged at contact, so the two prices never add together.
-The same stroke's follow-through targets pay no second attacker fee.
+The same stroke's follow-through targets pay no second attacker fee. Classic
+probabilistic shield blocks with melee geometry disabled use the same replacement
+accounting and weak-hit exemption. Their incidental light-block price remains
+2/9 of attacker base fatigue; a charged guard-breaking block remains 1/3.
 
 At zero fatigue the player can still start and chain melee attacks, including
 held charges. These exhausted strikes deal 25% of their ordinary physical damage
@@ -102,7 +108,10 @@ normally. An ordinary attack already in progress counts as the response.
 The NPC needs at least 15% of its own base fatigue to reserve the counter.
 Loss of visibility, actual hurt/knockdown or other incapacity cancels priority.
 If the player recovers before the counter starts, priority is cancelled too.
-Normal attack cooldowns are retained; there is no forced follow-up series.
+Sheathing cancels a pending opportunity without clearing its consumed flag;
+redrawing cannot grant another response before actual fatigue recovery. Lockpicks
+and probes do not qualify as drawn melee weapons. Normal attack cooldowns are
+retained; there is no forced follow-up series.
 Fast-contact pressure cannot re-raise a guard while the melee player remains
 exhausted, even when weak attacks continue. This keeps offence ahead of another
 passive guard cycle. Ordinary defence still keeps its 2.4-second cap.
@@ -118,8 +127,10 @@ A melee NPC with a usable equipped shield reacts to a player preparing a ranged
 or thrown attack only when the aim line crosses that NPC's padded body envelope.
 The check includes pitch, solid cover, a nearer actor on the same line and the
 NPC's front hemisphere. It uses the shooter's projectile orientation and camera
-origin; merely carrying an idle bow or drawing it while looking elsewhere does
-not open a missile guard. A shield hidden by a two-handed weapon is unavailable.
+origin. Carrying or equipping a bow without pressing attack does not open a
+missile guard, even when aimed at the NPC. The native predicate includes actual
+windup, release and shot recovery, preserving defence while a released projectile
+is travelling; equip, unequip and spell-casting states are excluded. A shield hidden by a two-handed weapon is unavailable.
 
 Continuous aim starts a reaction timer sampled once per episode between 0.25
 and 0.45 simulation seconds. Brief interrupted glances do not accumulate. After
@@ -138,7 +149,7 @@ fatigue costs and the existing ranged NPC movement rules are unchanged.
 
 ## Hit reactions and light-attack stun locks
 
-An exhausted melee strike cannot cause an NPC's small hit reaction, full-body
+An exhausted melee strike cannot cause an NPC's or creature's small hit reaction, full-body
 stagger, wounded random stun or fall. The weakness flag belongs to the native
 contact and is carried through queued damage and its Lua receipt. Recovery or
 further fatigue spending before that action runs cannot reclassify the blow.
@@ -146,7 +157,8 @@ Weak unarmed hits also deal no fatigue damage: draining an NPC into a living
 knockout must not bypass the reaction rule. Health damage keeps its 0.25 factor.
 
 Exhaustion also prevents kicks, shield bashes and slide trips, with an impact
-recheck for actions already winding up. Sprint/falling attacks keep their weak
+recheck for actions already winding up. The kick recheck precedes living targets,
+corpse kicks and loose-object impulses; a rejected impact records no strike. Sprint/falling attacks keep their weak
 damage but skip their separate physical push/knockdown. These rules do not clear
 an existing reaction, stop the normal death handoff or replace paired finisher
 animations.
@@ -212,7 +224,9 @@ the asynchronous Lua damage handlers, preventing recovery between the hit key
 and death. A surviving victim is released when the animation finishes, including
 when a combat handler vetoes the damage.
 Cancelling the attack or destroying the player's controller also releases
-it. The reservation is transient and is cleared on loading a save. NPCs that
+it. Paralysis and teleport are validated before animation updates can be skipped
+or the teleport flag cleared, so they cannot hold a living victim until a delayed
+attack resumes. The reservation is transient and is cleared on loading a save. NPCs that
 are not selected for a finisher retain their ordinary recovery timing.
 
 Implementation: [character controller](../apps/openmw/mwmechanics/character.cpp),
@@ -232,7 +246,9 @@ horizontal facing direction. Turning between blows changes the direction of
 the second impulse. Retained momentum uses Dark Messiah's rush surface friction
 until the animation ends or is interrupted. A successful first hit no longer
 clears that momentum. Actor and world collisions and the existing melee contact
-checks still determine travel and hits.
+checks still determine travel and hits. Reloading or changing the first-person
+animation set also clears the discarded combo, releasing movement input and
+natural fatigue recovery even if the combo option itself stays enabled.
 
 The original movement events (2136) differ from swing sounds (2107) and weapon
 contacts (2102/2139). Their times are recovered relative to the existing recipe
@@ -276,6 +292,8 @@ length adapts while the forearm's local transform compensates for the changed
 parent. The evaluated world transforms of the forearms, hands, fingers and both
 weapons stay in place, preserving the authored grips and blade contact. The
 shoulder attachment blends in and returns smoothly on exit or cancellation.
+Early cancellation fades from the last applied entry weight rather than jumping
+to a fully attached shoulder first.
 It does not move the camera or require regenerating animation files.
 
 Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
@@ -283,6 +301,21 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The independent post-0.3.3 review corrections passed 27 isolated first-person
+gameplay runs (1,817 checks), with selected PNGs and native state/impact logs. Four
+control scenarios reproduce the original failures on the preceding engine and
+pass on the corrected one: animation-set changes during a rush, paralysis during
+a ground finisher, aimed bow equipping without attack, and exhausted hits on a
+creature. Additional cases cover same-cell teleport cancellation, normal finisher
+completion, full charged accuracy misses in both contact modes, classic light/
+heavy/weak shield blocks, exhaustion across repeated sheathe/redraw cycles,
+lockpick/probe use, unarmed creature hits, shielded bow/crossbow defence, normal
+rush movement, and three early dagger-clinch cancellations. The actual bundled
+kick Lua module also passes six contact-path cases covering healthy/exhausted
+living, corpse and prop targets; these are event-dispatch tests, not a new native
+prop-physics matrix. Production fatigue, swing, counter, reaction and missile
+models pass with the existing balance coefficients unchanged.
 
 The Jump/levitation update passed 15 first-person game runs (205 checks) on its
 final engine, including an eight-second bounded gameplay recording. Cases cover

@@ -280,6 +280,9 @@ namespace MWRender
         bool mClinchWasContest = false;
         double mClinchExitTime = 0.;
         osg::Vec3f mClinchLastCorrection, mClinchExitCorrection;
+        bool mClinchShouldersActive = false;
+        float mClinchShoulderWeight = 0.f;
+        float mClinchShoulderExitWeight = 0.f;
         osg::Vec3f getClinchBladeRange();
 
         SwordWallContact mSwordWallContact;

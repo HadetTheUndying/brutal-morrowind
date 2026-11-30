@@ -450,8 +450,13 @@ namespace MWMechanics
             float fatigueLoss = fFatigueBlockBase + normalizedEncumbrance * fFatigueBlockMult;
             if (!weapon.isEmpty())
                 fatigueLoss += weapon.getClass().getWeight(weapon) * attackStrength * fWeaponFatigueBlockMult;
-            fatigue.setCurrent(fatigue.getCurrent() - fatigueLoss);
-            blockerStats.setFatigue(fatigue);
+            if (attacker == getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina)
+                spendBrutalBlockStamina(attacker, blocker, brutalGuardBreakingAttack(attacker, attackStrength), false, false);
+            else
+            {
+                fatigue.setCurrent(fatigue.getCurrent() - fatigueLoss);
+                blockerStats.setFatigue(fatigue);
+            }
 
             blockerStats.setBlock(true);
 

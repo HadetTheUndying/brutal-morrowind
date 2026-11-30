@@ -1991,6 +1991,11 @@ namespace MWMechanics
         return mActors.isMeleeAttackActive(ptr);
     }
 
+    bool MechanicsManager::isMissileAttackActive(const MWWorld::Ptr& ptr) const
+    {
+        return mActors.isMissileAttackActive(ptr);
+    }
+
     bool MechanicsManager::isAttackingOrSpell(const MWWorld::Ptr& ptr) const
     {
         return mActors.isAttackingOrSpell(ptr);

@@ -157,6 +157,7 @@ local function strikeActor(target, direction, slide, chargeStamina)
     elseif not slide then
         target:sendEvent('BrutalImpulse', {attacker = self, direction = direction, kick = true})
     end
+    return true
 end
 
 -- Dark Messiah's shield sounds come in metal and wood; match the families the engine uses.
@@ -278,6 +279,12 @@ local function update(dt)
                 lastResult = 'unavailable'
                 return
             end
+            -- Recheck before every contact path, including props and corpses.
+            -- The reserve can disappear after a healthy windup has started.
+            if types.Actor.isAttackExhausted(self) then
+                lastResult = 'exhausted'
+                return
+            end
             local target, direction = chooseTarget()
             if not target then
                 -- No living actor: the same kick can still strike a ragdoll corpse or head.
@@ -306,11 +313,14 @@ local function update(dt)
                     return
                 end
             end
+            if target then
+                if not strikeActor(target, direction, false) then
+                    lastResult = 'exhausted'
+                    return
+                end
+            end
             lastResult = target and 'hit' or 'miss'
             strikes = strikes + 1
-            if target then
-                strikeActor(target, direction, false)
-            end
         end
     end
 end

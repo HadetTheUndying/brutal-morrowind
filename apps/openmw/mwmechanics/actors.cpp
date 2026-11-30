@@ -2518,6 +2518,12 @@ namespace MWMechanics
         return it != mIndex.end() && it->second->getCharacterController().isBrutalMeleeAttackActive();
     }
 
+    bool Actors::isMissileAttackActive(const MWWorld::Ptr& ptr) const
+    {
+        const auto it = mIndex.find(ptr.mRef);
+        return it != mIndex.end() && it->second->getCharacterController().isMissileAttackActive();
+    }
+
     bool Actors::isAttackingOrSpell(const MWWorld::Ptr& ptr) const
     {
         const auto it = mIndex.find(ptr.mRef);

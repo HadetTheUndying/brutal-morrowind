@@ -1762,7 +1762,9 @@ namespace MWMechanics
             {
                 mAttackContactPart = -1;
                 mAttackSuccess = mPtr.getClass().evaluateHit(mPtr, mAttackVictim, mAttackHitPos, &mAttackContactPart);
-                if (!mAttackSuccess) mAttackStrength = 0.f;
+                if (!mAttackSuccess && !(mPtr == getPlayer() && Settings::game().mBrutalEnabled
+                        && Settings::game().mBrutalStamina))
+                    mAttackStrength = 0.f;
             }
             playSwishSound();
         }
@@ -1788,7 +1790,11 @@ namespace MWMechanics
             followThrough);
         if (!Settings::game().mBrutalMeleeGeometry)
             refreshMeleeGuardContact(mPtr, mAttackVictim, mAttackHitPos, mAttackContactPart);
-        if(!mAttackSuccess)mAttackStrength=0.f;
+        // Replacement stamina pays the performed charge, regardless of the
+        // accuracy roll. The success flag still prevents damage on a miss.
+        if (!mAttackSuccess && !(mPtr == getPlayer() && Settings::game().mBrutalEnabled
+                && Settings::game().mBrutalStamina))
+            mAttackStrength = 0.f;
     }
 
     void CharacterController::applyMeleeImpact(int attackType)
@@ -3738,6 +3744,10 @@ namespace MWMechanics
         float speed = 0.f;
 
         updateMagicEffects();
+        // Paralysis can skip weapon updates, and teleport's flag is cleared
+        // below. Release a captured victim before either can hide cancellation.
+        if (mGroundFinisher && !canPlayGroundFinisher())
+            cancelGroundFinisher();
         if (cls.isActor())
         {
             auto& stats = cls.getCreatureStats(mPtr);
@@ -5398,7 +5408,10 @@ namespace MWMechanics
     bool CharacterController::updateBrutalCombo()
     {
         if (mPtr != getPlayer() || !Settings::game().mDarkMessiahComboAttacks || !brutalDmFirstPerson() || !mAnimation)
+        {
+            cancelBrutalCombo();
             return false;
+        }
         MWBase::World* world = MWBase::Environment::get().getWorld();
         const CreatureStats& stats = mPtr.getClass().getCreatureStats(mPtr);
         static const std::string rush = "brutal_rush";
@@ -6025,8 +6038,11 @@ namespace MWMechanics
             mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = false;
         if (mBrutalCombo == BrutalCombo::None)
             return;
-        mAnimation->disable("brutal_rush");
-        mAnimation->disable("brutal_fallattack");
+        if (mAnimation)
+        {
+            mAnimation->disable("brutal_rush");
+            mAnimation->disable("brutal_fallattack");
+        }
         mBrutalCombo = BrutalCombo::None;
         mBrutalFallReleased = false;
         mBrutalRushPushes = 0;
@@ -6590,7 +6606,9 @@ namespace MWMechanics
             }
             return;
         }
-        if (!Settings::game().mDarkMessiahComboAttacks) cancelBrutalCombo();
+        // A reload discarded the former set's clips even when the right-hand
+        // item and combo option stayed the same. No action may outlive them.
+        cancelBrutalCombo();
         if (!Settings::game().mBrutalSlide) cancelBrutalSlide();
         clearAnimQueue();
 
@@ -6873,6 +6891,14 @@ namespace MWMechanics
         return mUpperBodyState != UpperBodyState::None && mUpperBodyState != UpperBodyState::WeaponEquipped;
     }
 
+    bool CharacterController::isMissileAttackActive() const
+    {
+        const auto weaponClass = getWeaponType(mWeaponType)->mWeaponClass;
+        return (weaponClass == ESM::WeaponType::Ranged || weaponClass == ESM::WeaponType::Thrown)
+            && (mUpperBodyState == UpperBodyState::AttackWindUp || mUpperBodyState == UpperBodyState::AttackRelease
+                || mUpperBodyState == UpperBodyState::AttackEnd);
+    }
+
     bool CharacterController::isSneaking() const
     {
         return mIdleState == CharState_IdleSneak || mMovementState == CharState_SneakForward
@@ -6933,7 +6959,8 @@ namespace MWMechanics
 
     bool CharacterController::isBrutalMeleeAttackActive() const
     {
-        return getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee
+        return mWeaponType != ESM::Weapon::PickProbe
+            && getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee
             && ((mUpperBodyState >= UpperBodyState::AttackWindUp && mUpperBodyState <= UpperBodyState::AttackEnd)
                 || mBrutalFast != BrutalFast::None || mBrutalCombo != BrutalCombo::None
                 || mGroundFinisher || mBackstab.mPhase == BrutalBackstabPhase::Executing);

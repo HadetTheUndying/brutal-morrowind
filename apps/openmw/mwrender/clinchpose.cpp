@@ -13,6 +13,7 @@
 #include <osg/Geometry>
 #include <osg/MatrixTransform>
 #include <components/sceneutil/skeleton.hpp>
+#include <components/debug/debuglog.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
@@ -222,6 +223,8 @@ namespace MWRender
             mClinchWasContest = false;
             mClinchLastCorrection = {};
             mClinchExitCorrection = {};
+            mClinchShouldersActive = false;
+            mClinchShoulderWeight = mClinchShoulderExitWeight = 0.f;
             return;
         }
         auto& stats = mPtr.getClass().getCreatureStats(mPtr);
@@ -293,10 +296,20 @@ namespace MWRender
         if (std::getenv("BRUTAL_CLINCH_FIT_DIAGNOSTICS_OFF"))
             correction = {};
         audit.correction = correction;
-        const float shoulderWeight = mViewmodelSet == BrutalViewmodel_Dagger && mBodyAwarenessAnimation
-            ? (stats.mBrutalClinchActive ? (contest ? smooth(audit.sourceElapsed / blendTime) : 1.f)
-                                       : smooth(stats.mBrutalClinchBlendOut / blendTime))
-            : 0.f;
+        const bool daggerShoulders = mViewmodelSet == BrutalViewmodel_Dagger && mBodyAwarenessAnimation;
+        const bool shouldersActive = daggerShoulders && stats.mBrutalClinchActive;
+        if (!shouldersActive && mClinchShouldersActive)
+            mClinchShoulderExitWeight = mClinchShoulderWeight;
+        mClinchShouldersActive = shouldersActive;
+        const float shoulderWeight = !daggerShoulders ? 0.f
+            : shouldersActive ? (contest ? smooth(audit.sourceElapsed / blendTime) : 1.f)
+                              : mClinchShoulderExitWeight * smooth(stats.mBrutalClinchBlendOut / blendTime);
+        mClinchShoulderWeight = shoulderWeight;
+        if (std::getenv("BRUTAL_CLINCH_SHOULDER_AUDIT"))
+            Log(Debug::Info) << "ClinchShoulders frame=" << audit.frame << " active=" << shouldersActive
+                             << " source=" << audit.sourceElapsed << " weight=" << shoulderWeight
+                             << " exitFrom=" << mClinchShoulderExitWeight
+                             << " remaining=" << stats.mBrutalClinchBlendOut;
         if (correction.length2() < 1e-8f && !audit.active && polearmExit <= 0.f && shoulderWeight <= 0.f)
             return;
 

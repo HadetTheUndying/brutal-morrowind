@@ -378,7 +378,7 @@ namespace MWClass
     }
 
     void Creature::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,
-        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool, bool) const
+        const MWWorld::Ptr& attacker, bool successful, MWMechanics::DamageSourceType sourceType, bool, bool weak) const
     {
         MWMechanics::CreatureStats& stats = getCreatureStats(ptr);
 
@@ -452,6 +452,8 @@ namespace MWClass
             }
             else if (stat == "fatigue")
             {
+                if (weak)
+                    continue;
                 MWMechanics::DynamicStat<float> fatigue(getCreatureStats(ptr).getFatigue());
                 fatigue.setCurrent(fatigue.getCurrent() - damage, true);
                 stats.setFatigue(fatigue);
@@ -464,7 +466,7 @@ namespace MWClass
             }
         }
 
-        if (hasDamage)
+        if (hasDamage && !weak)
         {
             if (!attacker.isEmpty())
             {

@@ -131,7 +131,7 @@ namespace MWMechanics
                 return false;
             int type = ESM::Weapon::None;
             getActiveWeapon(target, &type);
-            return getWeaponType(type)->mWeaponClass == ESM::WeaponType::Melee;
+            return type != ESM::Weapon::PickProbe && getWeaponType(type)->mWeaponClass == ESM::WeaponType::Melee;
         }
 
         bool targetAttackActive(const MWWorld::Ptr& target)
@@ -1472,7 +1472,7 @@ namespace MWMechanics
         const bool missileEligible = able && target == getPlayer() && MWMechanics::physicalProjectiles()
             && carriesShield(actor) && !holdsTwoHanded(actor) && hasMissileDrawn(target);
         mDmMissileAimed = missileEligible
-            && MWBase::Environment::get().getMechanicsManager()->isAttackingOrSpell(target)
+            && MWBase::Environment::get().getMechanicsManager()->isMissileAttackActive(target)
             && aimsMissileAt(target, actor);
         double reaction = BrutalMissileGuard::ReactionMin;
         if (mDmMissileAimed && mDmMissile.mAimedSince < 0.)
@@ -1480,8 +1480,10 @@ namespace MWMechanics
                 * Misc::Rng::rollClosedProbability(MWBase::Environment::get().getWorld()->getPrng());
         const bool missileThreat = mDmMissile.update(missileEligible, mDmMissileAimed, now, reaction);
         const bool available = (able && getDistanceToBounds(actor, target) <= mAttackRange + 48.f) || missileThreat;
-        const bool targetExhausted = hasMeleeDrawn(target) && isBrutalMeleeExhausted(target);
-        const bool counterAble = able && !stats.getHitRecovery() && !stats.mBrutalBackstabVictim
+        // Sheathing only removes the current opportunity. It does not end the
+        // fatigue episode or grant another priority counter after redrawing.
+        const bool targetExhausted = isBrutalMeleeExhausted(target);
+        const bool counterAble = able && hasMeleeDrawn(target) && !stats.getHitRecovery() && !stats.mBrutalBackstabVictim
             && !stats.mBrutalGroundFinisherVictim;
         const bool hasReserve = stats.getFatigue().getCurrent()
             >= std::max(1.f, stats.getFatigue().getBase() * BrutalCounter::MinimumReserve);
