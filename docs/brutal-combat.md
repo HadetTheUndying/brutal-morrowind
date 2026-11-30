@@ -13,6 +13,24 @@ and NPC melee windups, held charges, strikes and animation recovery. It resumes
 time and integrates partial frames. Sprint spending still applies during an
 attack; Restore Fatigue effects remain separate from natural recovery.
 
+Each executed player melee stroke, including a miss, spends fatigue using the
+actual striking weapon's weight `W`. Its base fraction is
+`b = clamp(0.012 + 0.0006 * W, 0.015, 0.04)`. The first four quick strokes cost
+`b` each; later quick strokes cost
+`min(0.045, b * min(1.6, 1 + 0.08 * max(0, n - 4)))`. Charges cost
+`min(0.045, b * (1 + 0.75 * clamp(strength, 0, 1)))`, without the quick-series
+multiplier. A full charge therefore costs up to 1.75 times the base price.
+All these fractions use the player's base maximum fatigue; any ordinary stroke
+costs at most 4.5%, below the cheapest 5% guard contact. An empty hand uses weight
+zero. NPC ordinary attack costs retain their vanilla formula.
+
+The ordinary quick counter resets after more than 1.5 seconds without melee
+activity. Holding, releasing or cancelling a charge does not itself reset it;
+charges do not increment it. Switching hands, weapons, targets or directions
+does not reset it either. The engine distinguishes quick actions explicitly:
+their native attack strength can also equal one. Holding or cancelling a
+windup has no additional per-second attack fee.
+
 A player's light strike into an active guard costs a fraction of the attacker's
 base maximum fatigue: `clamp(0.05 * (n - 1), 0.05, 0.25)`. Successive blocked
 strikes cost 5%, 5%, 10%, 15%, 20%, then 25%. The series starts over after
@@ -20,7 +38,11 @@ more than 1.5 seconds without a melee attack. A defender lowering its guard
 does not reset a player who continues attacking. Missing or changing targets
 does not immediately clear the series. One native stroke pays once even if a
 sweep meets multiple guards; separately authored dagger/staff strikes each pay
-for their own contact. Open hits and misses retain their ordinary costs.
+for their own contact. The blocked counter is separate from the ordinary quick
+counter: open hits and misses do not raise the first blocked-contact price.
+A guard contact replaces the ordinary stroke fee with its existing guard price;
+only the difference is charged at contact, so the two prices never add together.
+The same stroke's follow-through targets pay no second attacker fee.
 
 At zero fatigue the player can still start and chain melee attacks, including
 held charges. These exhausted strikes deal 25% of their ordinary physical damage
@@ -240,6 +262,16 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The ordinary-swing fatigue update passed 24 first-person game scenarios (1,351
+checks) on its final engine, plus 108 production swing-state scenarios and the
+existing 135 fatigue, 324 counter, 45 reaction and 15 missile schedules. Native
+checks cover weighted quick/charged swings, unequal paired daggers, a two-target
+staff sweep, active and incidental shield contact, the 4.5% ordinary cap,
+pause/reset, mixed quick/charge activity, cancellation, god mode, disabled stamina
+and 30/60/144 FPS. Blocked strokes retain their existing total fees without
+adding the swing fee. NPC recovery, weak-hit reactions and counters, rushes,
+late ground finishers and actual bow release/aimed-shield behaviour also pass.
 
 The aimed-missile guard update passed 23 first-person bow/shield scenarios and
 eight melee/sprint/ground-finisher regressions (31 runs, 544 checks) on its final

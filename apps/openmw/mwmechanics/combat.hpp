@@ -101,7 +101,8 @@ namespace MWMechanics
         const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, float& damage, bool& healthdmg, float attackStrength);
 
     /// Apply the fatigue loss incurred by attacking with the given weapon (weapon may be empty = hand-to-hand)
-    void applyFatigueLoss(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, float attackStrength);
+    void applyFatigueLoss(
+        const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, float attackStrength, bool melee = true);
 
     float getFightDistanceBias(const MWWorld::Ptr& actor1, const MWWorld::Ptr& actor2);
 

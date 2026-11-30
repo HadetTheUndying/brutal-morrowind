@@ -272,7 +272,10 @@ namespace MWMechanics
                 if (progressive && activeGuard && !heavy && !godmode)
                     fraction = BrutalStamina::blockedFastFraction(stamina,
                         MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
-                spend(attacker, blockStaminaCost(attackerStats.getFatigue(), fraction));
+                const float guardCost = blockStaminaCost(attackerStats.getFatigue(), fraction);
+                // The hit key already paid for this swing, even on a miss.
+                // A guard replaces that fee; its existing price is the total.
+                spend(attacker, progressive ? BrutalStamina::guardTopUp(stamina, guardCost) : guardCost);
                 if (progressive)
                 {
                     stamina.mGuardCostPaid = true;
@@ -1283,7 +1286,7 @@ namespace MWMechanics
         }
     }
 
-    void applyFatigueLoss(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, float attackStrength)
+    void applyFatigueLoss(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, float attackStrength, bool melee)
     {
         // somewhat of a guess, but using the weapon weight makes sense
         const MWWorld::Store<ESM::GameSetting>& store
@@ -1296,10 +1299,22 @@ namespace MWMechanics
         const float normalizedEncumbrance = attacker.getClass().getNormalizedEncumbrance(attacker);
 
         bool godmode = attacker == MWMechanics::getPlayer() && MWBase::Environment::get().getWorld()->getGodModeState();
-        // Dark Messiah's player swings cost no stamina; only sprint and kick use it (mod).
         const bool kinetic = attacker == MWMechanics::getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina;
 
-        if (!godmode && !kinetic)
+        if (!godmode && kinetic && melee)
+        {
+            auto& stamina = stats.mBrutalStamina;
+            const float weight = weapon.isEmpty() ? 0.f : weapon.getClass().getWeight(weapon);
+            const float fraction = BrutalStamina::ordinarySwingFraction(stamina, weight,
+                stats.mBrutalFastStrike, attackStrength,
+                MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
+            stamina.mSwingCost = blockStaminaCost(fatigue, fraction);
+            fatigue.setCurrent(std::max(0.f, fatigue.getCurrent() - stamina.mSwingCost));
+            stats.setFatigue(fatigue);
+            if (fatigue.getCurrent() <= 0.f)
+                stamina.mExhausted = true;
+        }
+        else if (!godmode && !kinetic)
         {
             float fatigueLoss = fFatigueAttackBase + normalizedEncumbrance * fFatigueAttackMult;
             if (!weapon.isEmpty())

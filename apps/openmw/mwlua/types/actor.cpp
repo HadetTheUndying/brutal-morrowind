@@ -1268,6 +1268,8 @@ namespace MWLua
             result["guardBreakingAttack"] = stats.mBrutalGuardBreakingAttack;
             result["guardBlocks"] = stats.mBrutalGuardBlocks;
             result["blockedFastSeries"] = stats.mBrutalStamina.mBlockedFastSeries;
+            result["fastSwingSeries"] = stats.mBrutalStamina.mFastSeries;
+            result["ordinarySwingCost"] = stats.mBrutalStamina.mSwingCost;
             result["lastBlockedFastAt"] = stats.mBrutalStamina.mLastBlockedFastAt;
             result["attackRecoveryUntil"] = stats.mBrutalStamina.mRecoveryUntil;
             result["attackExhausted"] = stats.mBrutalStamina.mExhausted;

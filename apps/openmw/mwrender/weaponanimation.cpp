@@ -118,7 +118,7 @@ namespace MWRender
         osg::Quat orient = osg::Quat(actor.getRefData().getPosition().rot[0], osg::Vec3f(-1, 0, 0))
             * osg::Quat(actor.getRefData().getPosition().rot[2], osg::Vec3f(0, 0, -1));
 
-        MWMechanics::applyFatigueLoss(actor, *weapon, attackStrength);
+        MWMechanics::applyFatigueLoss(actor, *weapon, attackStrength, false);
 
         if (MWMechanics::getWeaponType(weapon->get<ESM::Weapon>()->mBase->mData.mType)->mWeaponClass
             == ESM::WeaponType::Thrown)

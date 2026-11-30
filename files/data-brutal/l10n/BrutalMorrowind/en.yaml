@@ -34,7 +34,7 @@ objectGrabEnabledDescription: "Pick up small world items, carry them, drop them,
 movementEnabled: Walking, running and sprinting
 movementEnabledDescription: "Dark Messiah speeds. Alt walks; sprint uses the assigned button."
 staminaEnabled: Dark Messiah stamina
-staminaEnabledDescription: "Fatigue does not recover during melee attacks or held charges. Repeated light attacks into an active guard cost progressively more fatigue; exhaustion requires a pause. Athletics improves sprint costs and recovery. Block reduces guard impact costs and the recovery penalty while holding a guard."
+staminaEnabledDescription: "Melee swings spend fatigue based on weapon weight and charge; long quick-attack series gradually cost more. A guard contact replaces the ordinary swing cost with a larger block cost. Fatigue does not recover during attacks or held charges. Athletics improves sprint costs and recovery. Block reduces guard impact costs and the recovery penalty while holding a guard."
 kickEnabled: Kick
 kickEnabledDescription: "Kick using the assigned button."
 kickAlwaysRagdoll: Kick always triggers ragdoll
