@@ -1261,6 +1261,40 @@ namespace MWRender
                     && (owner->isBodyAwarenessHiddenForClinch() || owner->isPlayingGroundFinisher()))
                     || (owner->hasPlayerShadowBody() && (visitor->getTraversalMask() & Mask_PlayerShadow))))
                 return;
+            if (mBodyAwareness && owner && MWMechanics::brutalDmFirstPerson())
+                if (auto* cull = dynamic_cast<osgUtil::CullVisitor*>(visitor))
+                {
+                    // This secondary body may use arbitrary worn meshes. Keep
+                    // its near-eye surfaces outside the view without moving the
+                    // authored camera or the independent arms and held items.
+                    // Positioned attributes are already in eye space; only this
+                    // subtree enables the reserved plane (reflection uses 0,
+                    // garment coverage uses 1).
+                    const auto& modelView = *cull->getModelViewMatrix();
+                    auto forward = osg::Matrixd::transform3x3(
+                        osg::Vec3d(0., 0., -1.), osg::Matrixd::inverse(modelView));
+                    forward.normalize();
+                    // Looking down exposes the intended chest/robe exterior.
+                    // Smoothly release the guard by 30 degrees below the torso's
+                    // horizon, preserving close body detail in that view.
+                    double weight = std::clamp(1. + forward.z() / .5, 0., 1.);
+                    weight = weight * weight * (3. - 2. * weight);
+                    if (weight == 0.)
+                    {
+                        traverse(node, visitor);
+                        return;
+                    }
+                    const auto scale = modelView.getScale();
+                    const double clearance = 20. * std::max({ scale.x(), scale.y(), scale.z() }) * weight;
+                    osg::ref_ptr<osg::ClipPlane> plane = new osg::ClipPlane(2, 0., 0., -1., -clearance);
+                    cull->addPositionedAttribute(nullptr, plane);
+                    osg::ref_ptr<osg::StateSet> state = new osg::StateSet;
+                    state->setMode(GL_CLIP_PLANE2, osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
+                    cull->pushStateSet(state);
+                    traverse(node, visitor);
+                    cull->popStateSet();
+                    return;
+                }
             traverse(node, visitor);
         }
     };
@@ -4370,6 +4404,27 @@ namespace MWRender
             const std::string_view bonefilter = (type == ESM::PRT_Hair) ? std::string_view{ "hair" } : bonename;
             mObjectParts[type] = insertBoundedPart(mesh, bonename, bonefilter, enchantedGlow && !mShadowOnly, glowColor, isLight);
             mPartModels[type] = mesh.value();
+            if (mViewMode == VM_FirstPerson && !useFullBodyFirstPerson() && !mBodyAwareness
+                && mPtr == MWMechanics::getPlayer() && MWMechanics::brutalDmFirstPerson()
+                && type != ESM::PRT_Weapon && type != ESM::PRT_Shield)
+            {
+                // Some ordinary .1st garments include a chest weighted to Spine2.
+                // That torso lies outside the arm rig's aimed/lowered neck subtree.
+                // The separate body owns it; keep only arm-owned surfaces here.
+                RobeRigVisitor visitor;
+                mObjectParts[type]->getNode()->accept(visitor);
+                for (auto* rig : visitor.mRigs)
+                {
+                    std::vector<std::string> arms{ "Bip01 L Clavicle", "Bip01 R Clavicle",
+                        "Bip01 L UpperArm", "Bip01 R UpperArm", "Bip01 L Forearm", "Bip01 R Forearm",
+                        "Bip01 L Hand", "Bip01 R Hand" };
+                    for (const auto& bone : rig->getInfluencingBoneNames())
+                        if (Misc::StringUtils::lowerCase(bone).starts_with("bip01 l finger")
+                            || Misc::StringUtils::lowerCase(bone).starts_with("bip01 r finger"))
+                            arms.push_back(bone);
+                    rig->retainTrianglesOfBones(arms);
+                }
+            }
             if (group == MWWorld::InventoryStore::Slot_Robe && mPtr == MWMechanics::getPlayer()
                 && !mShadowOnly && (mBodyAwareness || (mViewMode == VM_FirstPerson && !useFullBodyFirstPerson())))
                 fitFirstPersonRobe(*mObjectParts[type]->getNode());

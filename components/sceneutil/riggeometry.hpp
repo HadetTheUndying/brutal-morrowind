@@ -76,6 +76,9 @@ namespace SceneUtil
         void slimAroundBones(const std::map<std::string, float, std::less<>>& factors);
         // Drop the triangles wholly owned by these bones, for a body whose arms another model draws.
         void removeTrianglesOfBones(const std::vector<std::string>& bones);
+        // First-person arm instance: keep triangles owned by these bones and
+        // normalize their retained weights, so torso tracks cannot stretch a sleeve.
+        void retainTrianglesOfBones(const std::vector<std::string>& bones);
 
         void setBoneInfo(std::vector<BoneInfo>&& bones);
         // Convert influences in bone and weight list per vertex format

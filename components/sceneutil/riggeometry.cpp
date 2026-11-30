@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include <osg/MatrixTransform>
+#include <osg/TriangleIndexFunctor>
 
 #include <osgUtil/CullVisitor>
 
@@ -363,6 +364,74 @@ namespace SceneUtil
         }
         if (changed)
             setSourceGeometry(geometry);
+    }
+
+    void RigGeometry::retainTrianglesOfBones(const std::vector<std::string>& bones)
+    {
+        if (!mData || !mSourceGeometry || !mSourceGeometry->getVertexArray())
+            return;
+        std::vector<bool> retainedBones(mData->mBones.size(), false);
+        for (std::size_t index = 0; index < retainedBones.size(); ++index)
+            retainedBones[index] = std::any_of(bones.begin(), bones.end(), [&](const std::string& name) {
+                return Misc::StringUtils::ciEqual(mData->mBones[index].mName, name);
+            });
+        std::vector<bool> retainedVertices(mSourceGeometry->getVertexArray()->getNumElements(), false);
+        osg::ref_ptr<InfluenceData> data = new InfluenceData(*mData);
+        data->mInfluences.clear();
+        bool changed = false;
+        for (const auto& [weights, vertices] : mData->mInfluences)
+        {
+            float retainedWeight = 0.f, totalWeight = 0.f;
+            for (const auto& [bone, weight] : weights)
+            {
+                totalWeight += weight;
+                if (retainedBones[bone])
+                    retainedWeight += weight;
+            }
+            if (!(retainedWeight > totalWeight * .5f) || !(retainedWeight > 0.f))
+            {
+                changed = true;
+                continue;
+            }
+            BoneWeights fitted;
+            for (const auto& [bone, weight] : weights)
+                if (retainedBones[bone] && weight > 0.f)
+                    fitted.emplace_back(bone, weight / retainedWeight);
+            changed = changed || fitted != weights;
+            data->mInfluences.emplace_back(std::move(fitted), vertices);
+            for (const auto vertex : vertices)
+                if (vertex < retainedVertices.size())
+                    retainedVertices[vertex] = true;
+        }
+        if (!changed)
+            return;
+
+        struct ArmTriangles
+        {
+            const std::vector<bool>* vertices = nullptr;
+            osg::DrawElementsUInt* indices = nullptr;
+            void operator()(unsigned int a, unsigned int b, unsigned int c)
+            {
+                if (a < vertices->size() && b < vertices->size() && c < vertices->size()
+                    && (*vertices)[a] && (*vertices)[b] && (*vertices)[c])
+                {
+                    indices->push_back(a);
+                    indices->push_back(b);
+                    indices->push_back(c);
+                }
+            }
+        };
+        osg::ref_ptr<osg::DrawElementsUInt> indices = new osg::DrawElementsUInt(GL_TRIANGLES);
+        osg::TriangleIndexFunctor<ArmTriangles> triangles;
+        triangles.vertices = &retainedVertices;
+        triangles.indices = indices;
+        mSourceGeometry->accept(triangles);
+        osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry(*mSourceGeometry, osg::CopyOp::SHALLOW_COPY);
+        geometry->removePrimitiveSet(0, geometry->getNumPrimitiveSets());
+        if (!indices->empty())
+            geometry->addPrimitiveSet(indices);
+        mData = std::move(data); // Detach shared skin weights for this arm instance only.
+        setSourceGeometry(geometry);
     }
 
     osg::Matrixf RigGeometry::getBoneMatrix(std::size_t index) const

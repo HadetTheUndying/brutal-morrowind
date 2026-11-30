@@ -3,6 +3,7 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    First person: Keep bulky cuirasses and robes from entering the Dark Messiah view when looking up or crouching. Separate arm-owned garment surfaces from torso surfaces by skin weights, and clip the visible body close to the eye without moving the camera or held weapons. No equipment-specific exceptions or reimport are required.
     Combat: A normal kick that kills through health damage transfers its full physical impulse in the lethal ragdoll handoff, without slow motion. Use the same contact profile as a ledge kick; an already fallen victim receives one impulse without restarting its body. Preserve surviving kick reactions, damage and fatigue costs.
     Combat and AI: Keep aimed-missile shield defence available against an exhausted player. Synchronize exhaustion on fatigue writes and recovered strikes; preserve kick/bash reaction strength without classifying them as charged weapon attacks. Apply replacement costs to incidental geometric shield blocks with NPC AI tweaks disabled. Cancel rush and falling combos on teleport.
     Movement: Use the selected kinetic gait for Jump's run multiplier. Restart the full levitation leg entry when an existing jump state belongs to landing.

@@ -344,7 +344,38 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [pose correction](../apps/openmw/mwrender/clinchpose.cpp), and
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
+## First-person clothing near the eye
+
+The Dark Messiah view uses a separate arms rig and visible equipped body. Some
+native `.1st` robes also contain chest surfaces weighted to Spine2. That bone
+lies outside the arms rig's aimed and lowered neck subtree, so crouching and
+looking up could expose stationary chest geometry above the eye. Bulky cuirasses
+on the separate body can also intersect the view near the camera.
+
+The arm rig now keeps triangles whose vertices are predominantly owned by arm,
+clavicle or finger bones. Their retained skin weights are normalized to those
+bones, preventing mixed torso weights from stretching a sleeve. Fitting detaches
+only the instance's topology and weights; the cached model, NPCs, shadows and
+normal world geometry retain their original data. Held weapons and shields are
+excluded from this garment fitting.
+
+The secondary visible body also enables an eye-space clipping plane at 20 units,
+scaled with the actor transform. The guard fades out smoothly when looking down
+and is released 30 degrees below the torso's horizon, preserving close chest and
+robe detail. Only that body's near surfaces are clipped;
+the world, independent arms, held objects and projection depth keep their ordinary
+rendering. The plane uses slot 2, separate from reflection and garment-coverage
+planes. Both changes apply in Dark Messiah first-person mode without moving the
+eye, changing animation timing, or listing individual equipment IDs. Existing
+recipe-38 imports remain compatible.
+
 ## Validation
+
+The first-person clothing fix was checked on 16 native cuirass/robe forms, with
+Dark Elf, Khajiit and Argonian bodies, a female-body control and FOV 69/90/110.
+First-person block and dual-dagger-clinch regressions preserved weapon contact.
+Ten native component checks cover the retained sleeve's actual skin pose and
+isolation from the shared world model. Existing Morrowind mode remains a control.
 
 The follow-up Gemini review fixes passed 33 first-person gameplay runs
 (2,031 checks) and 645 production-helper scenarios on the final Linux build.
