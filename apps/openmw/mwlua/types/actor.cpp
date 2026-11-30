@@ -1244,6 +1244,7 @@ namespace MWLua
             result["inCombat"] = stats.getAiSequence().isInCombat();
             result["knockedDown"] = stats.getKnockedDown();
             result["groundFinisherVictim"] = stats.mBrutalGroundFinisherVictim;
+            result["rushing"] = stats.mBrutalRushing;
             result["fatigue"] = stats.getFatigue().getCurrent();
             result["maximumFatigue"] = stats.getFatigue().getModified();
             result["fastPressure"] = stats.mBrutalFastPressure;

@@ -94,6 +94,7 @@ namespace MWPhysics
         osg::Vec3f mLocomotionVelocity;
         osg::Vec3f mSimulationVelocity;
         const bool mKineticMovement;
+        const bool mBrutalRushing;
         const bool mBrutalSliding;
         const bool mBrutalSlideLow;
         const float mBrutalSlideFrictionBlend; // Active glide, then the phase-3 exit only.

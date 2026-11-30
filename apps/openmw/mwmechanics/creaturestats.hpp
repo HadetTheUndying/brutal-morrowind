@@ -195,6 +195,7 @@ namespace MWMechanics
         MWWorld::SafePtr mBrutalBackstabTarget; // Player's target, or victim's attacker during execution.
         bool mBrutalBackstabVictim = false; // NPC is locked in synchronized brutal_backstabbed clip.
         bool mBrutalGroundFinisherVictim = false; // Retains the prone pose until death or finisher cleanup.
+        bool mBrutalRushing = false; // Source rush surface friction, transient after its first movement event.
         bool mBrutalSilentBackstab = false; // Suppresses vanilla cry & telepathic unseen murder crime.
         float mBrutalBackstabEyeLift = 0.f; // Shared first-person eye and arm offset during the paired pose.
         float mBrutalBackstabLastDamage = 0.f;

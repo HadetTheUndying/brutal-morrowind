@@ -3,6 +3,7 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    Combat: Start a sprint attack by releasing a charged attack during a grounded sprint. Light clicks keep their ordinary attack. Restore both Dark Messiah rush movement impulses in the current facing direction, with its rush friction. Jumping while charging can enter the falling attack, which takes priority over a ground rush.
     Combat: Keep the selected NPC prone during a ground finisher, including attacks started just before recovery and the delay while damage is processed. Release surviving victims when the attack ends, is cancelled or fails its impact checks.
     Combat: Follow the opponent's chest with the camera during a weapon clinch, as in Dark Messiah. Keep dual-dagger sleeves attached at the shoulders while preserving the hand poses and blade contact.
     AI: Keep melee pursuit active to the navigator's existing inner stopping distance and use running when a moving target outpaces walking. Account for the attacker's continued approach when choosing where to start a full windup. Count the pause between melee attacks after recovery even outside strike range, so circling targets do not strand an NPC at the edge of attack range.

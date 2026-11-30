@@ -200,7 +200,7 @@ namespace MWMechanics
         };
         BrutalCombo mBrutalCombo{ BrutalCombo::None };
         bool mBrutalComboRelease{ false }; // The attack that started a combo must be released first.
-        bool mBrutalRushLanded{ false }; // The rush's first blow struck; the charge stops at the target.
+        unsigned mBrutalRushPushes = 0; // Consumed source movement events, independent of hits.
         struct GroundFinisher
         {
             MWWorld::SafePtr mVictim;
@@ -494,6 +494,9 @@ namespace MWMechanics
         bool updateBrutalWeaponWipe(bool requested);
         void cancelBrutalWeaponWipe();
         bool updateBrutalCombo();
+        void prepareBrutalCombo();
+        bool startBrutalRush();
+        void updateBrutalRushMotion(float from, float to);
         void updateBrutalSlide(float duration);
         void cancelBrutalSlide();
         void cancelBrutalCombo();

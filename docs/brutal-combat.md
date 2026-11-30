@@ -64,6 +64,32 @@ Implementation: [character controller](../apps/openmw/mwmechanics/character.cpp)
 [ragdoll recovery](../apps/openmw/mwphysics/physicssystem.cpp), and
 [AI scheduling](../apps/openmw/mwmechanics/actors.cpp).
 
+## Sprint and jumping attacks
+
+A ground rush starts when a charged attack is released while sprinting forward.
+A light click during a sprint keeps the ordinary fast attack. A heavy windup
+started on the ground can transition into the falling attack when the player
+jumps. Airborne heavy attacks take priority over a ground rush; a light airborne
+click keeps its ordinary attack too.
+
+Each original rush movement event adds an impulse in the player's current
+horizontal facing direction. Turning between blows changes the direction of
+the second impulse. Retained momentum uses Dark Messiah's rush surface friction
+until the animation ends or is interrupted. A successful first hit no longer
+clears that momentum. Actor and world collisions and the existing melee contact
+checks still determine travel and hits.
+
+The original movement events (2136) differ from swing sounds (2107) and weapon
+contacts (2102/2139). Their times are recovered relative to the existing recipe
+38 text keys for sword, shield, dagger and staff clips. The weapon-specific
+impulse strengths come from the original QCT data. The adapted spear rush keeps
+its own existing entry/drive impulses and single thrust. No import regeneration
+is required. Rush friction is transient and is cleared on interruption, death,
+controller teardown and save loading.
+
+Implementation: [combo state and events](../apps/openmw/mwmechanics/character.cpp)
+and [movement integration](../apps/openmw/mwphysics/movementsolver.cpp).
+
 ## Weapon-clinch entry and camera
 
 The arms, item-grip animation and camera motion start together at contact while
@@ -103,6 +129,16 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 
 ## Validation
 
+The sprint/jump fix passed 18 first-person gameplay runs with 245 checks,
+including grounded and airborne light/heavy input, charging before a jump,
+turning between rush blows, 30/60 FPS, early/late interruption, sword/shield,
+dual daggers, staff and spear, wall collision and native hits against long-sword
+and mace NPCs with imperial/tower shields. The same build also passed the late
+ground-finisher regression. Six independent trajectory audits compare actual
+velocity changes with event times decoded from the original MDLs, including
+the changed facing for the second impulse. Original-game behavior is referenced
+against the issue author's videos and the original server/event data.
+
 The ground-finisher fix passed 11 additional first-person gameplay runs with
 246 checks. These cover late and ordinary entry, one-handed swords, dual
 daggers and a staff, three shield shapes, live NPC AI during the execution,
@@ -118,7 +154,7 @@ weapon grips, round and tower shields, guards, ranged weapons, magic, the archer
 kick, low fatigue, long fights and four simultaneous native AI pursuers. Melee
 attacks and contacts came from the running game rather than injected NPC hits.
 
-The final combined build passed another 20 first-person gameplay runs with 430
+The preceding combined pursuit/clinch build passed another 20 first-person gameplay runs with 430
 checks. These covered first-person FOV 60/69/90/110, bare arms, clothing and
 steel/ebony/daedric armor; NPC short, long and two-handed blades; round and tower
 shields; victory at 30 FPS, loss, outside interference, unequipping, save/load

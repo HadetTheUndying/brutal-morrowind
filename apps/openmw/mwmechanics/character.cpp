@@ -535,6 +535,7 @@ namespace MWMechanics
 
     void CharacterController::resetCurrentWeaponState()
     {
+        cancelBrutalCombo();
         cancelBrutalWeaponWipe();
         cancelGroundFinisher();
         cancelBackstab(false);
@@ -1320,6 +1321,7 @@ namespace MWMechanics
     {
         cancelBackstab(false);
         cancelGroundFinisher();
+        cancelBrutalCombo();
         if (mAnimation)
         {
             persistAnimationState();
@@ -3401,6 +3403,8 @@ namespace MWMechanics
             const bool fullyCharged = mBrutalChargedHold || calculateWindUp() >= 1.f;
             if (!getAttackingOrSpell() && fullyCharged && startGroundFinisher())
                 return false;
+            if (!getAttackingOrSpell() && fullyCharged && startBrutalRush())
+                return false;
             if (!getAttackingOrSpell() && canPlayBackstab(false))
             {
                 if (const MWWorld::Ptr backstabTarget = findBackstabTarget(false); !backstabTarget.isEmpty())
@@ -3861,10 +3865,9 @@ namespace MWMechanics
 
             osg::Vec3f rot = cls.getRotationVector(mPtr);
             osg::Vec3f vec(movementSettings.asVec3());
-            // Rush_Attack: the charge carries the player until its first blow lands; then the
-            // movement input stops for the rest of the attack and friction halts the player at
-            // the target, so the second blow reaches it (mmplayer_rushattack_friction).
-            if (mBrutalCombo == BrutalCombo::Rush && mBrutalRushLanded)
+            // The two source movement events carry the rush. Walking input must
+            // not steer their retained world momentum between the blows.
+            if (mBrutalCombo == BrutalCombo::Rush)
                 vec.x() = vec.y() = 0.f;
             if (kineticPlayer && !inwater && !flying)
             {
@@ -4356,8 +4359,11 @@ namespace MWMechanics
             && world->isOnGround(mPtr) && !world->isSwimming(mPtr) && !world->isFlying(mPtr)
             && !isKnockedDown() && !isKnockedOut() && !isScriptedAnimPlaying();
         const float strideFrom = spearStep ? mAnimation->getCurrentTime(mCurrentWeapon) : -1.f;
+        const float rushFrom = mBrutalCombo == BrutalCombo::Rush ? mAnimation->getCurrentTime("brutal_rush") : -1.f;
         osg::Vec3f movementFromAnimation
             = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
+        if (!mSkipAnim && duration > 0.f && rushFrom >= 0.f)
+            updateBrutalRushMotion(rushFrom, mAnimation->getCurrentTime("brutal_rush"));
 
         if (mPtr.getClass().isActor() && !isScriptedAnimPlaying())
         {
@@ -5318,6 +5324,70 @@ namespace MWMechanics
         }
     }
 
+    void CharacterController::prepareBrutalCombo()
+    {
+        mAnimation->disable(mCurrentWeapon);
+        mReadyToHit = false;
+        mBrutalChargedHold = mBrutalGuardCharge = false;
+        mBrutalFast = BrutalFast::None;
+        mBrutalFastQueued = false;
+        resetBrutalFastContinuation();
+        mUpperBodyState = UpperBodyState::WeaponEquipped;
+        mAttackVictim = {};
+        mAttackSuccess = false;
+        mAttackStrength = -1.f;
+    }
+
+    bool CharacterController::startBrutalRush()
+    {
+        const auto world = MWBase::Environment::get().getWorld();
+        if (mPtr != getPlayer() || !Settings::game().mDarkMessiahComboAttacks || !brutalDmFirstPerson()
+            || !mAnimation || mBrutalCombo != BrutalCombo::None || !isBrutalOneHanded(mWeaponType)
+            || !mBrutalSprinting || mInJump || !world->isOnGround(mPtr) || world->isSwimming(mPtr)
+            || world->isFlying(mPtr) || !mAnimation->hasAnimation("brutal_rush"))
+            return false;
+        MWRender::Animation::ScopedDeferActiveGroupReset defer(*mAnimation);
+        prepareBrutalCombo();
+        playBlendedAnimation("brutal_rush", Priority_Knockdown, MWRender::BlendMask_All, true, 1.f,
+            "start", "stop", 0.f, 0);
+        mBrutalCombo = BrutalCombo::Rush;
+        mBrutalComboRelease = true;
+        mBrutalRushPushes = 0;
+        world->breakInvisibility(mPtr);
+        return true;
+    }
+
+    void CharacterController::updateBrutalRushMotion(float from, float to)
+    {
+        if (mBrutalCombo != BrutalCombo::Rush || to <= from || mWeaponType == ESM::Weapon::SpearTwoWide)
+            return; // The adapted spear rush has its own start/drive impulses.
+        const auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
+        const auto left = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+        const bool shield = left != inventory.end() && left->getType() == ESM::Armor::sRecordId
+            && updateCarriedLeftVisible(mWeaponType);
+        const bool daggers = isBrutalDaggerSet(), staff = isBrutalChainStaff();
+        // Source event 2136 is separate from swing (2107) and contact (2102/2139).
+        // Recipe 38 already preserves the latter clocks. Recover the missing
+        // movement markers relative to them so existing imports remain usable.
+        const float lead[] = { staff ? -1.f / 30.f : shield || daggers ? -2.f / 30.f : -2.f / 24.f,
+            daggers ? 2.f / 30.f : staff || shield ? -2.f / 30.f : -2.f / 24.f };
+        const float strength[] = { 500.f, daggers ? 200.f : staff ? 300.f : 500.f };
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            const float swing = mAnimation->getTextKeyTime(i == 0 ? "brutal_rush: swing" : "brutal_rush: swing2");
+            const float at = swing + lead[i];
+            if (swing < 0.f || at < from || at > to || (mBrutalRushPushes & (1u << i)))
+                continue;
+            mBrutalRushPushes |= 1u << i;
+            const float yaw = mPtr.getRefData().getPosition().rot[2];
+            osg::Vec3f impulse(std::sin(yaw) * 400.f, std::cos(yaw) * 400.f, 10.f);
+            impulse.normalize(); // mmplayer_rushattackpushfactor/z, then QCT pushplayercoeff.
+            mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = true;
+            MWBase::Environment::get().getWorld()->addActorExternalVelocity(
+                mPtr, impulse * (strength[i] * MWPhysics::PlayerKinetics::DmScale));
+        }
+    }
+
     bool CharacterController::updateBrutalCombo()
     {
         if (mPtr != getPlayer() || !Settings::game().mDarkMessiahComboAttacks || !brutalDmFirstPerson() || !mAnimation)
@@ -5332,7 +5402,10 @@ namespace MWMechanics
         const bool swimming = world->isSwimming(mPtr);
         const bool oneHanded = isBrutalOneHanded(mWeaponType);
         const bool paired = usesBrutalPairedWeapon();
+        const auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
+        const auto equipped = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
         const bool armed = stats.getDrawState() == DrawState::Weapon && (oneHanded || paired)
+            && equipped != inventory.end() && *equipped == mWeapon
             && !stats.isDead() && !swimming && !world->isFlying(mPtr)
             && (mHitState == CharState_None || mHitState == CharState_Block);
         if (mBrutalCombo != BrutalCombo::None && !armed)
@@ -5344,36 +5417,38 @@ namespace MWMechanics
         // eligibility immediately, before the ordinary attack starts a windup.
         if ((mBrutalCombo == BrutalCombo::Rush && !mAnimation->isPlaying(rush))
             || (mBrutalCombo == BrutalCombo::FallStrike && !mAnimation->isPlaying(fall)))
-            mBrutalCombo = BrutalCombo::None;
+            cancelBrutalCombo();
         const float z = mPtr.getRefData().getPosition().pos[2];
         switch (mBrutalCombo)
         {
             case BrutalCombo::None:
                 if (mBrutalComboRelease && armed)
                     return true; // A held combo input cannot start an ordinary windup either.
-                if (!armed || !getAttackingOrSpell() || mBrutalComboRelease
-                    || mUpperBodyState != UpperBodyState::WeaponEquipped || isBrutalShieldBlocking()
+                if (!armed || mBrutalComboRelease || isBrutalShieldBlocking()
                     || mAnimation->isPlaying("brutal_kick1h") || mAnimation->isPlaying("brutal_kick1h_low"))
                     return false;
-                if (oneHanded && mBrutalSprinting && mAnimation->hasAnimation(rush))
+                // Airborne heavy windups (including a charge begun on the
+                // ground) enter the falling attack before considering a rush.
+                // Grounded sprint clicks keep the ordinary fast-attack path.
+                if ((!onGround || mInJump) && mAnimation->hasAnimation(fall))
                 {
-                    // Rush_Attack_Sword: attacking during the megasprint.
-                    playBlendedAnimation(rush, Priority_Knockdown, MWRender::BlendMask_All, true, 1.f, "start",
-                        "stop", 0.f, 0);
-                    mBrutalCombo = BrutalCombo::Rush;
-                    mBrutalRushLanded = false;
-                }
-                else if (!onGround && mAnimation->hasAnimation(fall))
-                {
+                    const bool charging = mUpperBodyState == UpperBodyState::AttackWindUp
+                        || mBrutalFast == BrutalFast::Transition || mBrutalFast == BrutalFast::TransitionHold;
+                    const bool charged = mBrutalChargedHold
+                        || (charging && mBrutalUseHeld >= (isBrutalDaggerSet() ? .18f : .36f));
+                    if (!charging || !charged || (!getAttackingOrSpell() && !mBrutalChargedHold))
+                        return false;
                     if (paired && !mAnimation->activeSourceHasTextKey(
                                       "brutal_fallattack: start", "brutal_fallattack: brutal paired grip"))
                         return false;
+                    MWRender::Animation::ScopedDeferActiveGroupReset defer(*mAnimation);
+                    prepareBrutalCombo();
                     // Falling_Attack_In_Sword: attacking in the air raises the weapon over the head.
                     playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, false, 1.f, "start",
                         "loop start", 0.f, 0);
                     mBrutalCombo = BrutalCombo::FallRaise;
                     mBrutalFallPeakZ = z;
-                    mBrutalFallReleased = false;
+                    mBrutalFallReleased = !getAttackingOrSpell();
                 }
                 else
                     return false;
@@ -5754,6 +5829,11 @@ namespace MWMechanics
                         refresh();
                         return;
                     }
+                    if (mBrutalFast == BrutalFast::TransitionHold && startBrutalRush())
+                    {
+                        refresh();
+                        return;
+                    }
                     const std::string attack = getAttackAnimationType();
                     mAnimation->disable(mCurrentWeapon);
                     playBlendedAnimation(mCurrentWeapon, fastPriority(), MWRender::BlendMask_All, false, 1.f,
@@ -5934,12 +6014,15 @@ namespace MWMechanics
 
     void CharacterController::cancelBrutalCombo()
     {
+        if (mPtr == getPlayer())
+            mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = false;
         if (mBrutalCombo == BrutalCombo::None)
             return;
         mAnimation->disable("brutal_rush");
         mAnimation->disable("brutal_fallattack");
         mBrutalCombo = BrutalCombo::None;
         mBrutalFallReleased = false;
+        mBrutalRushPushes = 0;
     }
 
     void CharacterController::brutalComboHit(float ratio, float push, bool falling)
@@ -5969,13 +6052,6 @@ namespace MWMechanics
         mAttackVictim = MWWorld::Ptr();
         mAttackSuccess = false;
         mAttackStrength = -1.f;
-        if (success && !falling && !mBrutalRushLanded)
-        {
-            // The charge ends at the target (pushplayercoeff): the player's momentum stops on
-            // contact instead of sliding past the target before the second blow.
-            mBrutalRushLanded = true;
-            MWBase::Environment::get().getWorld()->clearActorExternalVelocity(mPtr);
-        }
         if (!success || victim.isEmpty() || !victim.getClass().isActor()
             || victim.getClass().getCreatureStats(victim).isDead())
             return;
@@ -6543,6 +6619,7 @@ namespace MWMechanics
     {
         if (mDeathState == CharState_None)
         {
+            cancelBrutalCombo();
             cancelBackstab(false);
             cancelGroundFinisher();
             auto& stats = mPtr.getClass().getCreatureStats(mPtr);

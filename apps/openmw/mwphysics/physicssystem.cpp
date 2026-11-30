@@ -2563,6 +2563,7 @@ namespace MWPhysics
         , mKineticMovement(isPlayer && (Settings::game().mKineticPlayerMovement
               || (Settings::game().mBrutalSlide && actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalSlideLow))
               && !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalClinchActive)
+        , mBrutalRushing(isPlayer && actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalRushing)
         , mBrutalSliding(mKineticMovement && actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalSliding)
         , mBrutalSlideLow(isPlayer && actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalSlideLow)
         , mBrutalSlideFrictionBlend(mBrutalSliding ? 1.f

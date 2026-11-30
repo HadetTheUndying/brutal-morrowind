@@ -192,6 +192,16 @@ namespace MWPhysics
             wish.z() = 0.f;
             const bool grounded = actor.mIsOnGround && !actor.mIsOnSlope;
             osg::Vec3f& moving = actor.mLocomotionVelocity;
+            if (actor.mBrutalRushing)
+            {
+                // Source adds the animation impulse to the player's velocity.
+                // Combine it before friction: decaying two channels separately
+                // would apply the stop-speed floor twice and distort a turn.
+                moving.x() += actor.mExternalVelocity.x();
+                moving.y() += actor.mExternalVelocity.y();
+                actor.mInertia.z() += actor.mExternalVelocity.z();
+                actor.mExternalVelocity = {};
+            }
             if (actor.mBrutalSliding && grounded && !actor.mInert && actor.mInertia.z() <= 0.f
                 && actor.mStuckFrames == 0)
             {
@@ -211,8 +221,10 @@ namespace MWPhysics
                 {
                     // Rising out of a slide restores standing friction continuously.
                     // Idle/crouching under a ceiling has no slide-friction blend.
-                    const float friction = PlayerKinetics::Friction
-                        + (PlayerKinetics::SlideFriction - PlayerKinetics::Friction) * actor.mBrutalSlideFrictionBlend;
+                    const float friction = actor.mBrutalRushing
+                        ? PlayerKinetics::Friction * PlayerKinetics::RushSurfaceFriction
+                        : PlayerKinetics::Friction
+                            + (PlayerKinetics::SlideFriction - PlayerKinetics::Friction) * actor.mBrutalSlideFrictionBlend;
                     // Downhill gravity has a low terminal speed on shallow grades.
                     // The ordinary stop-speed floor would artificially pin it there.
                     const float control = isSlidingDownhill(moving, slideSupportNormal)
@@ -614,7 +626,13 @@ namespace MWPhysics
         {
             const float speed = actor.mExternalVelocity.length();
             if (speed > 0.f)
-                actor.mExternalVelocity *= std::max(0.f, 1.f - 850.f * time / speed);
+            {
+                const float drop = actor.mBrutalRushing
+                    ? std::max(speed, PlayerKinetics::StopSpeed) * PlayerKinetics::Friction
+                        * PlayerKinetics::RushSurfaceFriction * time
+                    : 850.f * time;
+                actor.mExternalVelocity *= std::max(0.f, 1.f - drop / speed);
+            }
         }
         actor.mIsOnGround = isOnGround;
         actor.mIsOnSlope = isOnSlope;

@@ -21,6 +21,7 @@ namespace MWPhysics::PlayerKinetics
     inline constexpr float JumpSpeed = 320.f;
     inline constexpr float Accelerate = 10.f; // per second, times the wish speed
     inline constexpr float Friction = 4.f;
+    inline constexpr float RushSurfaceFriction = .6f; // mmplayer_rushattack_friction
     inline constexpr float SlideFriction = 1.f;
     // Authored slide entry push; cap repeated entries at 115% of sprint speed.
     inline constexpr float SlideEntrySpeedMultiplier = 1.15f;
