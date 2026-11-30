@@ -3,6 +3,9 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    AI: Run to close the remaining melee gap against a retreating target when walking cannot do so promptly. Match the target's retreat speed after closing, and stop navigation relative to weapon reach instead of pursuing to body contact.
+    Combat: Preserve incoming sprint momentum and rush friction during the spear and halberd sprint attack, keeping their existing movement impulses. Ordinary running charged attacks are unchanged.
+    Stability: Avoid recreating cleared actor data while cancelling combos and releasing finisher victims during save loading and controller teardown.
     First person: Keep bulky cuirasses and robes from entering the Dark Messiah view when looking up or crouching. Separate arm-owned garment surfaces from torso surfaces by skin weights, and clip the visible body close to the eye without moving the camera or held weapons. No equipment-specific exceptions or reimport are required.
     Combat: A normal kick that kills through health damage transfers its full physical impulse in the lethal ragdoll handoff, without slow motion. Use the same contact profile as a ledge kick; an already fallen victim receives one impulse without restarting its body. Preserve surviving kick reactions, damage and fatigue costs.
     Combat and AI: Keep aimed-missile shield defence available against an exhausted player. Synchronize exhaustion on fatigue writes and recovered strikes; preserve kick/bash reaction strength without classifying them as charged weapon attacks. Apply replacement costs to incidental geometric shield blocks with NPC AI tweaks disabled. Cancel rush and falling combos on teleport.

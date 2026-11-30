@@ -2036,7 +2036,7 @@ namespace MWMechanics
 
     void CharacterController::releaseGroundFinisherVictim(const MWWorld::Ptr& victim)
     {
-        if (!victim.isEmpty())
+        if (!victim.isEmpty() && victim.getRefData().getCustomData())
             victim.getClass().getCreatureStats(victim).mBrutalGroundFinisherVictim = false;
     }
 
@@ -2334,7 +2334,7 @@ namespace MWMechanics
 
     void CharacterController::releaseBackstabVictim(const MWWorld::Ptr& victim)
     {
-        if (victim.isEmpty() || !victim.getClass().isActor())
+        if (victim.isEmpty() || !victim.getClass().isActor() || !victim.getRefData().getCustomData())
             return;
         auto& victimStats = victim.getClass().getCreatureStats(victim);
         victimStats.mBrutalBackstabVictim = false;
@@ -2384,7 +2384,7 @@ namespace MWMechanics
             playBlendedAnimation(sBackstabCancel, Priority_Weapon, MWRender::BlendMask_All,
                 true, 1.f, "start", "stop", 0.f, 0);
         }
-        if (mPtr.getClass().isActor())
+        if (mPtr.getClass().isActor() && mPtr.getRefData().getCustomData())
         {
             auto& stats = mPtr.getClass().getCreatureStats(mPtr);
             stats.mBrutalBackstabPhase = static_cast<int>(mBackstab.mPhase);
@@ -5371,6 +5371,10 @@ namespace MWMechanics
         mBrutalCombo = BrutalCombo::Rush;
         mBrutalComboRelease = true;
         mBrutalRushPushes = 0;
+        // Spears keep their authored start/drive impulses, but must carry the
+        // incoming run velocity through the same rush friction channel too.
+        if (mWeaponType == ESM::Weapon::SpearTwoWide)
+            mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = true;
         world->breakInvisibility(mPtr);
         return true;
     }
@@ -6035,7 +6039,9 @@ namespace MWMechanics
 
     void CharacterController::cancelBrutalCombo()
     {
-        if (mPtr == getPlayer())
+        // Loading a save can clear the actor's custom data before destroying
+        // its controller. Do not recreate NPC data during that teardown.
+        if (mPtr == getPlayer() && mPtr.getRefData().getCustomData())
             mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = false;
         if (mBrutalCombo == BrutalCombo::None)
             return;

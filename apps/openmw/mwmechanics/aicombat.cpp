@@ -446,10 +446,13 @@ namespace MWMechanics
                 if (brutalMelee && targetReachedTolerance > 0.f)
                 {
                     // pathTo uses roots, while combat range uses the gap between
-                    // bodies. Follow a little inside the entry range before stopping.
+                    // bodies. Leave a small moving-target buffer so the navigator
+                    // can keep following through a swing, without closing all the
+                    // way to body contact regardless of the weapon's reach.
                     const MWBase::World* world = MWBase::Environment::get().getWorld();
                     targetReachedTolerance
-                        = (storage.mDmTargetWithdrawing ? 8.f : std::max(0.f, storage.mDmStrikeRange - DmPursuitInset))
+                        = std::max(0.f, storage.mDmStrikeRange
+                              - DmPursuitInset * (storage.mDmTargetWithdrawing ? 2.f : 1.f))
                         + world->getHalfExtents(actor).y() + world->getHalfExtents(target).y();
                 }
                 const osg::Vec3f destination = storage.mUseCustomDestination
@@ -466,15 +469,14 @@ namespace MWMechanics
             const bool tacticalMove = actorStats.mBrutalNpcGuardRequested || (brutalMelee && storage.mCombatMove);
             if (tacticalMove)
                 storage.mDmPursuing = false;
-            if (storage.mDmPursuing && storage.mDmTargetWithdrawing && storage.mLOS && !storage.mUseCustomDestination
-                && !actorStats.getMovementFlag(CreatureStats::Flag_Run))
+            if (storage.mDmPursuing && storage.mDmTargetWithdrawing && storage.mLOS && !storage.mUseCustomDestination)
             {
-                // Once close, follow at a walk matched to the target rather than
-                // alternating a full-speed run and a standstill at the range edge.
+                // Match the target's retreat once at the desired gap, including
+                // when a burdened NPC needs to run to maintain that speed.
                 // Scale only the navigator's movement; never invent a shortcut.
                 const float gap = getDistanceToBounds(actor, target);
                 const float desiredSpeed
-                    = storage.mDmTargetAwaySpeed + 4.f * (gap - std::max(8.f, storage.mDmStrikeRange - DmPursuitInset));
+                    = storage.mDmTargetAwaySpeed + 4.f * (gap - std::max(0.f, storage.mDmStrikeRange - DmPursuitInset));
                 const float factor
                     = std::clamp(desiredSpeed / std::max(1.f, actor.getClass().getMaxSpeed(actor)), 0.f, 1.f);
                 auto& movement = actor.getClass().getMovementSettings(actor);
@@ -567,8 +569,15 @@ namespace MWMechanics
         // crossing the distance-only run threshold. Use its smoothed speed too.
         const bool targetOutpacesWalk
             = storage.mDmTargetSpeed > actor.getClass().getWalkSpeed(actor) * (wasRunning ? .9f : 1.1f);
+        // Merely matching a retreater's speed at the outer reach leaves every
+        // windup on that boundary. Run when walking cannot close the remaining
+        // gap promptly, then settle to the target's speed at the inner gap.
+        const float desiredSpeed = storage.mDmTargetAwaySpeed + 4.f * (gap - followRange);
+        const bool needsClosingRun = storage.mDmTargetWithdrawing
+            && desiredSpeed > actor.getClass().getWalkSpeed(actor) * (wasRunning ? .9f : 1.05f);
         actor.getClass().getCreatureStats(actor).setMovementFlag(CreatureStats::Flag_Run,
-            storage.mDmPursuing && (targetOutpacesWalk || gap > storage.mDmStrikeRange + (wasRunning ? 0.f : 12.f)));
+            storage.mDmPursuing
+                && (targetOutpacesWalk || needsClosingRun || gap > storage.mDmStrikeRange + (wasRunning ? 0.f : 12.f)));
     }
 
     namespace

@@ -222,6 +222,12 @@ which the gap is opening, accounting for the attacker's own continued approach.
 Physical weapon reach, movement and turn speeds, hit strength and damage are
 unchanged.
 
+Against a retreating target, the choice to run also accounts for the speed
+needed to close the remaining gap to a position inside weapon reach. After
+closing, navigation input matches the retreat speed whether the NPC is walking
+or running. Its stopping distance remains relative to weapon reach, with a small
+extra buffer for a moving target, rather than following to body contact.
+
 When a target runs around an NPC, pursuit now continues to the navigator's
 existing inner stopping distance. The choice to run also considers the target's
 speed, so fast lateral movement does not leave the NPC standing at the range
@@ -233,6 +239,13 @@ including while pursuing a target outside attack range. The existing calm
 A melee NPC's timed backward step stops when its timer expires or the action is
 cancelled. This movement has separate ownership from a ranged NPC's retreat;
 ending the melee step does not clear an archer's backing-up movement.
+
+The follow-up native checks use an armored Imperial guard with a spear,
+dagger, claymore, sword with a round shield, and mace with a tower shield.
+They cover retreat followed by standing still, actual hits, pursuit during
+windup and stopping without body contact. Bow and magic distance controls
+also pass. The earlier build still landed hits in these scenarios, so these
+checks do not establish that every retreating player was previously unhittable.
 
 Unarmed spellcasters choose usable combat magic before searching for a loose
 weapon. If their previous offensive spell is still active, they retain the
@@ -298,9 +311,13 @@ The original movement events (2136) differ from swing sounds (2107) and weapon
 contacts (2102/2139). Their times are recovered relative to the existing recipe
 38 text keys for sword, shield, dagger and staff clips. The weapon-specific
 impulse strengths come from the original QCT data. The adapted spear rush keeps
-its own existing entry/drive impulses and single thrust. No import regeneration
-is required. Rush friction is transient and is cleared on interruption, death,
-controller teardown and save loading.
+its own existing entry/drive impulses and single thrust. Spears and halberds
+carry their incoming sprint velocity through the same rush friction channel
+from the start of the attack. Ordinary running charges do not enter a rush.
+No import regeneration is required. Rush friction is transient and is cleared
+on interruption, death, controller teardown and save loading. Teardown releases
+combo and finisher flags only while the actor's runtime data still exists;
+loading a save must not recreate actor data that world cleanup already cleared.
 
 Implementation: [combo state and events](../apps/openmw/mwmechanics/character.cpp)
 and [movement integration](../apps/openmw/mwphysics/movementsolver.cpp).
