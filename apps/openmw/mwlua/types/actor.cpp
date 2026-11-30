@@ -1243,6 +1243,7 @@ namespace MWLua
             result["hitRecovery"] = stats.getHitRecovery();
             result["inCombat"] = stats.getAiSequence().isInCombat();
             result["knockedDown"] = stats.getKnockedDown();
+            result["groundFinisherVictim"] = stats.mBrutalGroundFinisherVictim;
             result["fatigue"] = stats.getFatigue().getCurrent();
             result["maximumFatigue"] = stats.getFatigue().getModified();
             result["fastPressure"] = stats.mBrutalFastPressure;

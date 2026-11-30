@@ -42,6 +42,28 @@ Implementation: [AI movement](../apps/openmw/mwmechanics/aicombat.cpp),
 [spell selection](../apps/openmw/mwmechanics/spellpriority.cpp), and
 [character controller](../apps/openmw/mwmechanics/character.cpp).
 
+## Ground-finisher victim recovery
+
+Starting a ground finisher reserves the selected prone NPC until death or the
+animation ends or is cancelled. During that interval, the victim cannot enter
+ragdoll recovery, advance an animated knockdown toward getting up, or move and
+attack through AI.
+Ragdoll physics and damage remain active. The lethal damage still comes from
+the imported hit key and its normal contact and eligibility checks.
+
+Failing the finisher's impact checks releases the victim immediately, including
+after healing or an obstruction. Accepted contact retains ownership through
+the asynchronous Lua damage handlers, preventing recovery between the hit key
+and death. A surviving victim is released when the animation finishes, including
+when a combat handler vetoes the damage.
+Cancelling the attack or destroying the player's controller also releases
+it. The reservation is transient and is cleared on loading a save. NPCs that
+are not selected for a finisher retain their ordinary recovery timing.
+
+Implementation: [character controller](../apps/openmw/mwmechanics/character.cpp),
+[ragdoll recovery](../apps/openmw/mwphysics/physicssystem.cpp), and
+[AI scheduling](../apps/openmw/mwmechanics/actors.cpp).
+
 ## Weapon-clinch entry and camera
 
 The arms, item-grip animation and camera motion start together at contact while
@@ -80,6 +102,15 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The ground-finisher fix passed 11 additional first-person gameplay runs with
+246 checks. These cover late and ordinary entry, one-handed swords, dual
+daggers and a staff, three shield shapes, live NPC AI during the execution,
+animated knockdowns with ragdolls disabled, cancellation by unequipping,
+outside healing, save/load during the finisher and a combat handler vetoing
+the hit. Unclaimed NPCs recover normally, and cancelled victims resume native
+AI movement. The late-entry checks retain the prone pose through the interval
+between the imported hit key and actual death.
 
 The pursuit changes passed 223 real-game checks in isolated Linux profiles,
 including circular and backward movement, five melee loadouts with different

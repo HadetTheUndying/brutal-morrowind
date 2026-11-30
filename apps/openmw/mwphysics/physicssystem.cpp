@@ -1631,7 +1631,8 @@ namespace MWPhysics
                 }
                 // In water there is nothing to come to rest on: the actor swims again.
                 // An exhausted (knocked out) actor stays down until its fatigue recovers.
-                else if (push.age>=2.f && (push.settled>=.35f || (mWaterEnabled && z<mWaterHeight))
+                else if (!stats.mBrutalGroundFinisherVictim
+                    && push.age>=2.f && (push.settled>=.35f || (mWaterEnabled && z<mWaterHeight))
                     && stats.getFatigue().getCurrent()>=0.f && stats.getFatigue().getBase()>0.f) recover.push_back(ptr);
             }
             if (position || diedWhileDown)

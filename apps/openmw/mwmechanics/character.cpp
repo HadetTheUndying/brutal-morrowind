@@ -1888,8 +1888,9 @@ namespace MWMechanics
 
     bool CharacterController::startGroundFinisher()
     {
-        if (!canPlayGroundFinisher() || !mAnimation->hasAnimation(sGroundFinisher))
+        if (mGroundFinisher || !canPlayGroundFinisher() || !mAnimation->hasAnimation(sGroundFinisher))
             return false;
+        const auto world = MWBase::Environment::get().getWorld();
         const auto& playerPose = mPtr.getRefData().getPosition();
         const osg::Vec3f origin = playerPose.asVec3();
         const float searchRadius = getMeleeWeaponReach(mPtr, mWeapon) * 2.f
@@ -1919,8 +1920,11 @@ namespace MWMechanics
         const float pitch = playerPose.rot[0];
         const float strikePitch = brutalStaffWeapon(mWeaponType) ? .57f : .20f;
         const float eyeHeight = getMeleeAim(mPtr).first.z() - origin.z();
-        mGroundFinisher.emplace(GroundFinisher{ MWWorld::SafePtr(victim), MWWorld::SafePtr(mWeapon), entry,
-            entry - getMeleeTorsoPosition(victim), std::nullopt, strikePitch, eyeHeight, 0.f, 0.f, yaw, pitch, yaw, pitch });
+        mGroundFinisher.emplace(GroundFinisher{ MWWorld::SafePtr(victim), MWWorld::SafePtr(victim),
+            MWWorld::SafePtr(mWeapon), entry, entry - getMeleeTorsoPosition(victim), std::nullopt,
+            strikePitch, eyeHeight, 0.f, 0.f, yaw, pitch, yaw, pitch });
+        victim.getClass().getCreatureStats(victim).mBrutalGroundFinisherVictim = true;
+        world->queueMovement(victim, {});
         mReadyToHit = false;
         mBrutalChargedHold = false;
         mBrutalFast = BrutalFast::None;
@@ -2007,6 +2011,8 @@ namespace MWMechanics
 
     void CharacterController::cancelGroundFinisher()
     {
+        if (mGroundFinisher)
+            releaseGroundFinisherVictim(mGroundFinisher->mHeldVictim.ptrOrEmpty());
         if (mGroundFinisher && mAnimation)
         {
             if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(mAnimation))
@@ -2016,22 +2022,63 @@ namespace MWMechanics
         mGroundFinisher.reset();
     }
 
+    void CharacterController::releaseGroundFinisherVictim(const MWWorld::Ptr& victim)
+    {
+        if (!victim.isEmpty())
+            victim.getClass().getCreatureStats(victim).mBrutalGroundFinisherVictim = false;
+    }
+
+    bool CharacterController::updateGroundFinisherVictim()
+    {
+        if (!mPtr.getClass().isNpc() || mPtr == getPlayer())
+            return false;
+        auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+        if (!stats.mBrutalGroundFinisherVictim)
+            return false;
+        if (stats.isDead())
+        {
+            stats.mBrutalGroundFinisherVictim = false;
+            return false;
+        }
+        auto& movement = mPtr.getClass().getMovementSettings(mPtr);
+        std::fill(std::begin(movement.mPosition), std::end(movement.mPosition), 0.f);
+        std::fill(std::begin(movement.mRotation), std::end(movement.mRotation), 0.f);
+        movement.mSpeedFactor = 0.f;
+        stats.setAttackingOrSpell(false);
+        MWBase::Environment::get().getWorld()->queueMovement(mPtr, {});
+        // Keep the selected low pose when ragdolls are disabled too. The
+        // remaining knockdown animation resumes normally if the attack aborts.
+        if (mAnimation && !mAnimation->isRagdollPose())
+            mAnimation->runAnimation(0.f);
+        return true;
+    }
+
     void CharacterController::hitGroundFinisher()
     {
         if (!mGroundFinisher)
             return;
         const auto selected = std::exchange(mGroundFinisher->mVictim, MWWorld::SafePtr());
-        if (!canPlayGroundFinisher() || mGroundFinisher->mWeapon.ptrOrEmpty() != mWeapon)
-            return;
         const auto& victim = selected.ptrOrEmpty();
-        const auto contact = groundFinisherContact(victim, true);
-        if (!contact)
+        if (victim.isEmpty())
             return;
-        mGroundFinisher->mContact = *contact;
-        const auto& skill = mWeapon.getClass().getEquipmentSkill(mWeapon);
-        const int attack = skill == ESM::Skill::ShortBlade || skill == ESM::Skill::LongBlade || skill == ESM::Skill::Spear
-            ? ESM::Weapon::AT_Thrust : ESM::Weapon::AT_Chop;
-        mPtr.getClass().hit(mPtr, 1.f, attack, victim, *contact, true, -1, true);
+        const auto contact = canPlayGroundFinisher() && mGroundFinisher->mWeapon.ptrOrEmpty() == mWeapon
+            ? groundFinisherContact(victim, true) : std::nullopt;
+        if (contact)
+        {
+            mGroundFinisher->mContact = *contact;
+            const auto& skill = mWeapon.getClass().getEquipmentSkill(mWeapon);
+            const int attack = skill == ESM::Skill::ShortBlade || skill == ESM::Skill::LongBlade || skill == ESM::Skill::Spear
+                ? ESM::Weapon::AT_Thrust : ESM::Weapon::AT_Chop;
+            mPtr.getClass().hit(mPtr, 1.f, attack, victim, *contact, true, -1, true);
+        }
+        else
+        {
+            // A rejected strike must not leave a healed or obstructed victim pinned.
+            releaseGroundFinisherVictim(victim);
+            mGroundFinisher->mHeldVictim = {};
+        }
+        // Successful hits pass through asynchronous Lua damage handlers. Keep
+        // ownership until death or animation cleanup, including that frame gap.
     }
 
     bool CharacterController::canPlayBackstab(bool executing) const
@@ -3690,7 +3737,7 @@ namespace MWMechanics
         }
         // A living falling ragdoll owns all body motion, without a canned fall
         // or a latent weapon hit. Magic/death updates above remain live.
-        if (updateSwordClinch(duration) || updateBackstabVictim(duration)
+        if (updateSwordClinch(duration) || updateBackstabVictim(duration) || updateGroundFinisherVictim()
             || (mAnimation->isRagdollPose() && !cls.getCreatureStats(mPtr).isDead()))
         {
             mBrutalSprinting = false;

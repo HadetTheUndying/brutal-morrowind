@@ -204,6 +204,7 @@ namespace MWMechanics
         struct GroundFinisher
         {
             MWWorld::SafePtr mVictim;
+            MWWorld::SafePtr mHeldVictim; // Survives the hit key until Lua damage or animation cleanup.
             MWWorld::SafePtr mWeapon;
             osg::Vec3f mContact;
             osg::Vec3f mTorsoOffset;
@@ -393,6 +394,8 @@ namespace MWMechanics
         std::optional<osg::Vec3f> groundFinisherContact(const MWWorld::Ptr& target, bool lockedTarget) const;
         bool startGroundFinisher();
         bool updateGroundFinisher();
+        bool updateGroundFinisherVictim();
+        void releaseGroundFinisherVictim(const MWWorld::Ptr& victim);
         void cancelGroundFinisher();
         void hitGroundFinisher();
         bool canPlayBackstab(bool executing = false) const;

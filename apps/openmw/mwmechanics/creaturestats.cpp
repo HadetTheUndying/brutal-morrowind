@@ -570,6 +570,7 @@ namespace MWMechanics
         mBrutalBackstabTarget = {};
         mBrutalBackstabPhase = 0;
         mBrutalBackstabVictim = mBrutalSilentBackstab = false;
+        mBrutalGroundFinisherVictim = false;
         mBrutalBackstabEyeLift = 0.f;
         mPowerStrike = {};
         mLastConsumedPowerStrikeToken.clear();

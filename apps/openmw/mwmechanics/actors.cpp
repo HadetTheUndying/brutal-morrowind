@@ -1723,7 +1723,7 @@ namespace MWMechanics
                         if (!isPlayer)
                         {
                             CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
-                            if (isConscious(actor.getPtr()) && !stats.mBrutalClinchActive
+                            if (isConscious(actor.getPtr()) && !stats.mBrutalClinchActive && !stats.mBrutalGroundFinisherVictim
                                 && !(luaControls && luaControls->mDisableAI))
                             {
                                 stats.getAiSequence().execute(actor.getPtr(), ctrl, duration);
@@ -1735,6 +1735,7 @@ namespace MWMechanics
                     }
                     else if (aiActive && !isPlayer && isConscious(actor.getPtr())
                         && !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalClinchActive
+                        && !actor.getPtr().getClass().getCreatureStats(actor.getPtr()).mBrutalGroundFinisherVictim
                         && !(luaControls && luaControls->mDisableAI))
                     {
                         CreatureStats& stats = actor.getPtr().getClass().getCreatureStats(actor.getPtr());
