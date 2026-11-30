@@ -188,6 +188,32 @@ reaction does not mark them as charged weapon blows. Weakness still forbids
 a new reaction even for a tagged special contact.
 Reaction state is transient and resets on loading a save.
 
+## Lethal ordinary kicks
+
+A normal kick carries its forward/lift velocity with the health hit. The native
+damage action checks the actual result after all Lua handlers: if the target
+has just died, it captures that rendered pose and creates the ragdoll with one
+mass-scaled physical kick at the hit point. This uses the same chest-contact
+profile as a ledge kick, rather than the generic weapon-death impulse. A victim
+already in a living ragdoll receives one kick on that connected body; its pose
+and existing momentum remain continuous.
+
+The separate living recoil event may be rejected after death without losing
+the kick. A nonlethal hit still uses its ordinary grounded recoil or ledge
+handoff. This change does not alter damage, fatigue cost, adrenaline ownership
+or simulation time. Super kicks and slide trips retain their own channels;
+disabling ragdolls retains the normal death animation. Generic lethal melee
+hits keep their original impulse.
+
+The fix passed 12 isolated first-person game scenarios (159 checks), plus 11
+checks of the actual kick/ragdoll Lua modules. Cases cover unarmed and armed
+kicks, sword/imperial and mace/chitin loadouts, surviving hits, a vetoed health
+hit, ragdolls/enhancements disabled, super kicks, living/lethal ledge kicks,
+an already fallen victim and generic lethal damage. The preceding build
+reproduces the weaker generic death impulse for the ordinary killing kick.
+Native logs verify the shared death/ragdoll tick, continuous pose, one kick
+on an existing body and no ordinary-kick slow motion.
+
 ## NPC pursuit and combat distance
 
 Armed melee NPCs keep following a retreating target during their full windup.

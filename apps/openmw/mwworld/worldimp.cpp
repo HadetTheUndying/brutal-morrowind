@@ -1436,8 +1436,15 @@ namespace MWWorld
         return true;
     }
 
-    bool World::startNpcRagdoll(const Ptr& ptr, const osg::Vec3f& kick)
+    bool World::startNpcRagdoll(
+        const Ptr& ptr, const osg::Vec3f& kick, const std::optional<osg::Vec3f>& contact)
     {
+        // A lethal kick can finish an already fallen, living actor. Keep that
+        // body's pose/momentum and deliver this contact once instead of rebuilding it.
+        if (contact && Settings::game().mBrutalRagdoll && ptr != getPlayerPtr() && ptr.isInCell()
+            && ptr.getRefData().isEnabled() && ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead()
+            && mPhysics->applyNpcRagdollKick(ptr, kick, *contact))
+            return true;
         if (!canStartNpcRagdoll(ptr))
             return false;
         auto* animation = getAnimation(ptr);
@@ -1449,7 +1456,7 @@ namespace MWWorld
             for (const auto& name : MWPhysics::Ragdoll::getRequiredBones())
                 bones.emplace(name, *animation->getBoneWorldMatrix(name));
         animation->beginRagdollPose();
-        try { mPhysics->createNpcRagdoll(ptr, bones, kick); }
+        try { mPhysics->createNpcRagdoll(ptr, bones, kick, contact); }
         catch (...) { animation->endRagdollPose(); throw; }
         return true;
     }

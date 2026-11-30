@@ -411,7 +411,8 @@ namespace MWWorld
         float getMaxActivationDistance() const override;
 
         bool canStartNpcRagdoll(const Ptr& ptr) override;
-        bool startNpcRagdoll(const Ptr& ptr, const osg::Vec3f& kick) override;
+        bool startNpcRagdoll(const Ptr& ptr, const osg::Vec3f& kick,
+            const std::optional<osg::Vec3f>& contact = std::nullopt) override;
         bool startNpcDecapitation(const Ptr& ptr, const osg::Vec3f& kick, const osg::Vec3f& cutDirection) override;
         bool startNpcBisection(const Ptr& ptr, const osg::Vec3f& kick, const osg::Vec3f& cutDirection,
             const std::string& savedPose = {}) override;

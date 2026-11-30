@@ -3,6 +3,7 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    Combat: A normal kick that kills through health damage transfers its full physical impulse in the lethal ragdoll handoff, without slow motion. Use the same contact profile as a ledge kick; an already fallen victim receives one impulse without restarting its body. Preserve surviving kick reactions, damage and fatigue costs.
     Combat and AI: Keep aimed-missile shield defence available against an exhausted player. Synchronize exhaustion on fatigue writes and recovered strikes; preserve kick/bash reaction strength without classifying them as charged weapon attacks. Apply replacement costs to incidental geometric shield blocks with NPC AI tweaks disabled. Cancel rush and falling combos on teleport.
     Movement: Use the selected kinetic gait for Jump's run multiplier. Restart the full levitation leg entry when an existing jump state belongs to landing.
     Combat: Cancel discarded rushes on animation-set reload and release ground-finisher victims immediately on paralysis or teleport. Charge RNG-missed melee swings for their actual windup; route classic shield blocks through the same replacement fatigue rules. Exhausted hits cannot stagger or fatigue-knockout creatures, and a kick exhausted during windup cannot impulse props or corpses.

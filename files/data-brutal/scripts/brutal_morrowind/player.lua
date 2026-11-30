@@ -143,8 +143,15 @@ local function strikeActor(target, direction, slide, chargeStamina)
         local id = math.floor(core.getRealTime()*1000)*256 + superKickSerial%256
         if I.BrutalAdrenaline.reserveSuperKick(id) then superKickId = id end
     end
+    -- The lethal hit must own the boot's full physical handoff. A later
+    -- living-only impulse cannot push a target already killed by this damage.
+    local lethalKickVelocity
+    if not slide and not superKickId then
+        lethalKickVelocity = direction * C.pushSpeed + util.vector3(0, 0, C.pushSpeed * C.ledgeKickLift)
+    end
     target:sendEvent('Hit', {
         attacker = self, successful = true, sourceType = 'melee', strength = 1,
+        brutalRagdollVelocity = lethalKickVelocity,
         brutalKick = true, brutalSlide = slide == true, brutalSuperKick = superKickId ~= nil,
         damage = {health = superKickId and C.superKickHealthDamage or C.healthDamage,
             fatigue = C.fatigueDamage},

@@ -1601,6 +1601,8 @@ namespace MWLua
                     successful = options.get<bool>("successful"), sourceType = sourceType, lethalVelocity, lethalPoint,
                     worldBlood = physical && !options.get_or("brutalBlocked", false), impact, impactDirection,
                     powered = options.get_or("brutalPowered", false),
+                    ordinaryKick = options.get_or("brutalKick", false) && !options.get_or("brutalSuperKick", false)
+                        && !options.get_or("brutalSlide", false),
                     attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false),
                     specialMelee = options.get_or("brutalKick", false)
                         || options.get<sol::optional<std::string>>("brutalBash").has_value(),
@@ -1643,7 +1645,12 @@ namespace MWLua
                         try
                         {
                             auto world = MWBase::Environment::get().getWorld();
-                            if (Settings::game().mRagdollEnhancement && lethalPoint)
+                            // A lethal boot enters the same mass-scaled contact
+                            // profile as a ledge kick, before a death clip advances.
+                            // Generic weapon hits retain their enhanced point impulse.
+                            const bool kickApplied = ordinaryKick && lethalPoint
+                                && world->startNpcRagdoll(target, *lethalVelocity, lethalPoint);
+                            if (!kickApplied && Settings::game().mRagdollEnhancement && lethalPoint)
                             {
                                 // The hit owns one primary point impulse. Starting
                                 // with zero kick avoids stacking the old launch.
@@ -1654,7 +1661,7 @@ namespace MWLua
                                     world->applyNpcRagdollImpact(target, std::numeric_limits<std::size_t>::max(),
                                         *lethalPoint, *lethalVelocity * 15.f, attackId);
                             }
-                            else world->startNpcRagdoll(target, *lethalVelocity);
+                            else if (!kickApplied) world->startNpcRagdoll(target, *lethalVelocity);
                         }
                         catch (const std::exception& error)
                         {

@@ -944,7 +944,8 @@ namespace MWPhysics
     }
 
     void PhysicsSystem::createNpcRagdoll(const MWWorld::Ptr& ptr,
-        const std::map<std::string, osg::Matrixf, std::less<>>& bones, const osg::Vec3f& kick)
+        const std::map<std::string, osg::Matrixf, std::less<>>& bones, const osg::Vec3f& kick,
+        const std::optional<osg::Vec3f>& contact)
     {
         if (mRagdolls.contains(ptr.mRef))
             throw std::runtime_error("NPC already has a ragdoll");
@@ -965,14 +966,33 @@ namespace MWPhysics
         const auto surfaceVertices = animation ? animation->getRagdollExtremityVertices(&unsupportedBones)
                                               : Ragdoll::ExtremityVertices{};
         const auto* rig = findCreatureRig(ptr);
+        const auto* baseNode = ptr.getRefData().getBaseNode();
+        const auto physicalKick = rig && contact
+            ? kick * rig->kickScale(baseNode ? baseNode->getScale().x() : 1.f) : kick;
         auto ragdoll = rig
-            ? std::make_unique<Ragdoll>(ptr, *rig, bones, inherited, kick, mTaskScheduler.get())
+            ? std::make_unique<Ragdoll>(ptr, *rig, bones, inherited, physicalKick, mTaskScheduler.get(), contact)
             : std::make_unique<Ragdoll>(
-                ptr, bones, inherited, kick, mTaskScheduler.get(), std::nullopt, motion, surfaceVertices, unsupportedBones);
+                ptr, bones, inherited, kick, mTaskScheduler.get(), contact, motion, surfaceVertices, unsupportedBones);
         mRagdollAnimation.erase(ptr.mRef);
         actor->setRagdoll(true);
         mRagdolls.emplace(ptr.mRef, std::move(ragdoll));
         MWBase::Environment::get().getWorld()->releaseNpcRagdollEquipment(ptr);
+    }
+
+    bool PhysicsSystem::applyNpcRagdollKick(
+        const MWWorld::Ptr& ptr, const osg::Vec3f& velocity, const osg::Vec3f& point)
+    {
+        const auto found = mRagdolls.find(ptr.mRef);
+        if (found == mRagdolls.end())
+            return false;
+        auto direction = velocity;
+        if (direction.normalize() < 1e-3f)
+            return false;
+        std::size_t part = 0;
+        osg::Vec3f contact = point;
+        if (found->second->findKickPart(point - direction * 20.f, direction, 100.f, -1.f, part, contact) < 0.f)
+            part = 0;
+        return found->second->applyKick(part, velocity, point);
     }
 
     void PhysicsSystem::stopNpcRagdoll(const MWWorld::Ptr& ptr)

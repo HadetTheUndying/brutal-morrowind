@@ -24,7 +24,10 @@ I.Combat.addOnHitHandler(function(attack)
     if attack.successful and not attack.brutalBlocked and ((attack.damage or {}).health or 0) > 0
         and attack.attacker and attack.attacker:isValid() then
         authoredVelocity = nil
-        if attack.brutalPowered and attack.brutalImpactDirection then
+        if attack.brutalKick and not attack.brutalSlide and not attack.brutalSuperKick
+            and attack.brutalRagdollVelocity then
+            authoredVelocity = attack.brutalRagdollVelocity
+        elseif attack.brutalPowered and attack.brutalImpactDirection then
             -- The event snapshots the imported player's one-handed slash direction.
             -- Start the lethal pose in that direction, without an earlier forward/up shove.
             authoredVelocity = attack.brutalImpactDirection * (250 * 1.84265547703229)

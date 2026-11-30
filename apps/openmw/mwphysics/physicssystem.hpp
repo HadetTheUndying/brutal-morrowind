@@ -315,7 +315,9 @@ namespace MWPhysics
         std::vector<osg::Vec3f> getReleasedEquipmentState(const MWWorld::Ptr& item) const;
         void moveDynamicObjects();
         void createNpcRagdoll(const MWWorld::Ptr& ptr,
-            const std::map<std::string, osg::Matrixf, std::less<>>& bones, const osg::Vec3f& kick);
+            const std::map<std::string, osg::Matrixf, std::less<>>& bones, const osg::Vec3f& kick,
+            const std::optional<osg::Vec3f>& contact = std::nullopt);
+        bool applyNpcRagdollKick(const MWWorld::Ptr& ptr, const osg::Vec3f& velocity, const osg::Vec3f& point);
         void stopNpcRagdoll(const MWWorld::Ptr& ptr);
         bool detachNpcRagdollHead(const MWWorld::Ptr& ptr, const osg::Vec3f& cutVelocity,
             const osg::Vec3f& headAngularImpulse);

@@ -1223,6 +1223,7 @@ namespace MWPhysics
             state[std::string(prefix) + "unsupportedBoneCount"]
                 = found == mUnsupportedExtremityBones.end() ? 0 : found->second;
         }
+        state["kickCount"] = mKickCount;
         state["initialMaxAngularSpeed"] = mInitialMaxAngularSpeed;
         for (int axis = 0; axis < 3; ++axis)
         {
