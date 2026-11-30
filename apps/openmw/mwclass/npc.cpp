@@ -1089,10 +1089,22 @@ namespace MWClass
 
         const float normalizedEncumbrance = getNormalizedEncumbrance(ptr);
         const bool running = MWBase::Environment::get().getMechanicsManager()->isRunning(ptr);
+        const auto levitationSpeed = [&] {
+            if (normalizedEncumbrance > 1.f)
+                return 0.f;
+            const float factor = .01f * (stats.getAttribute(ESM::Attribute::Speed).getModified()
+                + mageffects.getOrDefault(ESM::MagicEffect::Levitate).getMagnitude());
+            const float speed = gmst.fMinFlySpeed->mValue.getFloat()
+                + factor * (gmst.fMaxFlySpeed->mValue.getFloat() - gmst.fMinFlySpeed->mValue.getFloat());
+            return std::max(0.f,
+                speed * (1.f - gmst.fEncumberedMoveEffect->mValue.getFloat() * normalizedEncumbrance));
+        };
         if (ptr == MWMechanics::getPlayer() && Settings::game().mKineticPlayerMovement)
         {
             if (world->isFlying(ptr))
-                return MWPhysics::PlayerKinetics::FlySpeed;
+                return mageffects.getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0
+                        && world->isLevitationEnabled()
+                    ? levitationSpeed() : MWPhysics::PlayerKinetics::FlySpeed;
             if (world->isSwimming(ptr))
                 return MWPhysics::PlayerKinetics::SwimSpeed
                     * (1.f + std::max(0.f, mageffects.getOrDefault(ESM::MagicEffect::SwiftSwim).getMagnitude()) * 0.01f);
@@ -1116,16 +1128,7 @@ namespace MWClass
         if (normalizedEncumbrance > 1.0f)
             moveSpeed = 0.0f;
         else if (mageffects.getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0 && world->isLevitationEnabled())
-        {
-            float flySpeed = 0.01f
-                * (stats.getAttribute(ESM::Attribute::Speed).getModified()
-                    + mageffects.getOrDefault(ESM::MagicEffect::Levitate).getMagnitude());
-            flySpeed = gmst.fMinFlySpeed->mValue.getFloat()
-                + flySpeed * (gmst.fMaxFlySpeed->mValue.getFloat() - gmst.fMinFlySpeed->mValue.getFloat());
-            flySpeed *= 1.0f - gmst.fEncumberedMoveEffect->mValue.getFloat() * normalizedEncumbrance;
-            flySpeed = std::max(0.0f, flySpeed);
-            moveSpeed = flySpeed;
-        }
+            moveSpeed = levitationSpeed();
         else if (world->isSwimming(ptr))
             moveSpeed = getSwimSpeed(ptr);
         else if (running && !MWBase::Environment::get().getMechanicsManager()->isSneaking(ptr))
@@ -1145,16 +1148,6 @@ namespace MWClass
         if (normalizedEncumbrance > 1.0f)
             return 0.f;
 
-        if (ptr == MWMechanics::getPlayer() && Settings::game().mKineticPlayerMovement)
-        {
-            const auto& stats = getNpcStats(ptr);
-            if (stats.isParalyzed() || stats.getKnockedDown() || stats.isDead())
-                return 0.f;
-            const float acrobatics = stats.getSkill(ESM::Skill::Acrobatics).getModified();
-            const float magic = stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Jump).getMagnitude();
-            return MWPhysics::PlayerKinetics::jumpSpeed(acrobatics) + std::clamp(magic * 2.f, 0.f, 580.f);
-        }
-
         const MWMechanics::NpcStats& stats = getNpcStats(ptr);
         if (stats.isParalyzed() || stats.getKnockedDown() || stats.isDead())
             return 0.f;
@@ -1163,6 +1156,19 @@ namespace MWClass
         const MWMechanics::MagicEffects& mageffects = stats.getMagicEffects();
         const float encumbranceTerm = gmst.fJumpEncumbranceBase->mValue.getFloat()
             + gmst.fJumpEncumbranceMultiplier->mValue.getFloat() * (1.0f - normalizedEncumbrance);
+
+        if (ptr == MWMechanics::getPlayer() && Settings::game().mKineticPlayerMovement)
+        {
+            // Keep the kinetic base jump; only the magical contribution uses
+            // Morrowind's encumbrance, run and fatigue terms. No magic-only cap.
+            float bonus = mageffects.getOrDefault(ESM::MagicEffect::Jump).getMagnitude() * 64.f;
+            bonus *= encumbranceTerm;
+            if (stats.getStance(MWMechanics::CreatureStats::Stance_Run))
+                bonus *= gmst.fJumpRunMultiplier->mValue.getFloat();
+            bonus *= stats.getFatigueTerm();
+            return MWPhysics::PlayerKinetics::jumpSpeed(stats.getSkill(ESM::Skill::Acrobatics).getModified())
+                + bonus / 3.f;
+        }
 
         float a = getSkill(ptr, ESM::Skill::Acrobatics);
         float b = 0.0f;

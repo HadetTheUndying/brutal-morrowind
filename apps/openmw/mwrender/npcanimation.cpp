@@ -2059,6 +2059,20 @@ namespace MWRender
     void NpcAnimation::syncBodyAwareness(float duration)
     {
         updateBodyAwarenessClinchVisibility();
+        const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        const bool levitating = mViewMode == VM_FirstPerson && !stats.isDead() && !stats.getKnockedDown()
+            && !stats.mBrutalClinchActive
+            && stats.getMagicEffects().getOrDefault(ESM::MagicEffect::Levitate).getMagnitude() > 0.f
+            && world->isFlying(mPtr);
+        if (levitating != mLevitationLegsActive)
+        {
+            mLevitationLegsActive = levitating;
+            mLevitationLegTime = 0.f;
+        }
+        mLevitationLegTime += std::max(0.f, duration);
+        if (levitating)
+            mLevitationSwayTime += std::max(0.f, duration);
         if (mBodyAwarenessAnimation)
         {
             alignBodyAwareness(duration);
@@ -2094,8 +2108,18 @@ namespace MWRender
             && !world->isSwimming(mPtr) && !world->isFlying(mPtr);
         const bool sprinting = MWMechanics::brutalDmFirstPerson()
             && stats.mBrutalGait == MWPhysics::PlayerKinetics::Gait_Sprint;
+        std::string levitationGroup;
+        if (mLevitationLegsActive)
+        {
+            const bool armed = stats.getDrawState() == MWMechanics::DrawState::Weapon;
+            levitationGroup = armed && body.hasAnimation("jump1h") ? "jump1h" : "jump";
+            if (!body.hasAnimation(levitationGroup))
+                levitationGroup.clear();
+        }
         std::vector<std::pair<std::string, const AnimState*>> sources;
         std::set<std::string, std::less<>> wanted;
+        if (!levitationGroup.empty())
+            wanted.insert(levitationGroup);
         for (const auto& [group, source] : mStates)
         {
             if (mViewmodelSet == BrutalViewmodel_Spear && group == "weapononehand"
@@ -2190,6 +2214,40 @@ namespace MWRender
                 target.mPlaying = false;
                 target.mAutoDisable = false;
             }
+            if (!levitationGroup.empty())
+            {
+                AnimPriority priority(-1);
+                int lowerPriority = 0;
+                for (const auto& [group, state] : body.mStates)
+                    if (group != levitationGroup && state.blendMaskContains(BoneGroup_LowerBody))
+                        lowerPriority = std::max(lowerPriority, state.mPriority[BoneGroup_LowerBody]);
+                priority[BoneGroup_LowerBody] = lowerPriority < std::numeric_limits<int>::max()
+                    ? lowerPriority + 1 : lowerPriority;
+                auto found = body.mStates.find(levitationGroup);
+                if (found == body.mStates.end())
+                {
+                    body.play(levitationGroup, priority, BlendMask_LowerBody, false, 0.f, "start", "stop", 0.f, 0, false);
+                    found = body.mStates.find(levitationGroup);
+                }
+                if (found != body.mStates.end())
+                {
+                    auto& pose = found->second;
+                    if (!(pose.mPriority == priority) || pose.mBlendMask != BlendMask_LowerBody)
+                    {
+                        pose.mPriority = priority;
+                        pose.mBlendMask = BlendMask_LowerBody;
+                        reset = true;
+                    }
+                    const float loopStart = body.getLoopRange(pose).first;
+                    // Play the authored takeoff once and hold its airborne pose.
+                    // After expiry the real controller owns falling and landing.
+                    pose.setTime(std::min(pose.mStartTime + mLevitationLegTime, loopStart));
+                    pose.mSpeedMult = 0.f;
+                    pose.mLoopCount = 0;
+                    pose.mPlaying = false;
+                    pose.mAutoDisable = false;
+                }
+            }
         }
         catch (...)
         {
@@ -2200,6 +2258,20 @@ namespace MWRender
         if (reset || body.mDeferredActiveGroupReset)
             body.resetActiveGroups();
         body.runAnimation(0.f); // Updates pose controllers only; no text-key listener or root motion consumer.
+        float swayWeight = mLevitationLegsActive ? std::min(mLevitationLegTime / .4f, 1.f)
+            : std::max(0.f, 1.f - mLevitationLegTime / .25f);
+        swayWeight = swayWeight * swayWeight * (3.f - 2.f * swayWeight);
+        for (size_t i = 0; i < body.mLevitationLegControllers.size(); ++i)
+            if (auto& controller = body.mLevitationLegControllers[i])
+            {
+                const double period = i == 0 ? 3.2 : 3.7;
+                const double phase = i == 0 ? 0. : 1.3;
+                const float angle = !mLevitationLegsActive && mLevitationSwayTime == 0. ? 0.f
+                    : osg::DegreesToRadians(2.5f) * swayWeight
+                        * std::sin(mLevitationSwayTime * 2. * osg::PI / period + phase);
+                controller->setEnabled(angle != 0.f);
+                controller->setRotate(osg::Quat(angle, osg::Vec3f(1.f, 0.f, 0.f)));
+            }
     }
 
     void NpcAnimation::setFirstPersonGeometryVisibleForAudit(bool visible)
@@ -4421,6 +4493,16 @@ namespace MWRender
     void NpcAnimation::addControllers()
     {
         Animation::addControllers();
+
+        mLevitationLegControllers = {};
+        if (mBodyAwareness)
+        {
+            mLevitationLegControllers[0] = addRotateController("bip01 l thigh");
+            mLevitationLegControllers[1] = addRotateController("bip01 r thigh");
+            for (auto& controller : mLevitationLegControllers)
+                if (controller)
+                    controller->setEnabled(false);
+        }
 
         // The visible torso and legs keep their world-space pose.
         if (mBodyAwareness && !mShadowOnly)

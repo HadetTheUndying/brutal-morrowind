@@ -5,6 +5,27 @@ engine and bundled Lua scripts. The Dark Messiah importer and its generated
 animations are unchanged: the required import recipe remains **38**. Existing
 imports from 0.3.2 and 0.3.3 can be reused when updating the package.
 
+## Jump magic and levitation
+
+With kinetic movement, ordinary jumps keep the existing Acrobatics curve.
+Jump spells add Morrowind's magical contribution to that base velocity:
+`64 * Jump * encumbranceTerm * runMultiplier * fatigueTerm / 3`, using the
+existing GMSTs and actor state. The previous `2 * Jump` bonus and its +580 cap
+are removed. Magical levitation uses the same speed calculation as the native
+levitation branch, so effect magnitude, Speed and encumbrance apply in both
+movement modes. Ordinary ground gaits retain their kinetic speed rules.
+
+While the player actually levitates, the visible first-person body's lower
+half plays its jump entry and then holds the airborne pose. The upper-body and
+weapon animations keep their own clocks. Each thigh receives a small independent
+fore/aft sway (at most 2.5 degrees, periods 3.2 and 3.7 seconds), using simulation
+time and smooth entry/exit weights. These visual offsets do not move the actor
+or camera; the corresponding first-person shadow mirrors the pose. After the
+effect ends, the real controller resumes ownership of falling and landing.
+Without levitation the extra rotations are disabled. Third-person actors keep
+their normal animation selection. Existing jump clips suffice; no reimport is
+required. Water Walking continues to use native water-surface collision.
+
 ## Melee fatigue and repeated blocked attacks
 
 With Brutal stamina enabled, natural fatigue recovery pauses for both player
@@ -262,6 +283,15 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The Jump/levitation update passed 15 first-person game runs (205 checks) on its
+final engine, including an eight-second bounded gameplay recording. Cases cover
+movement on/off, Hoptoad, two levitation strengths and vertical flight, native
+Water Walking transitions, unarmed/armored/robed and Argonian bodies, paired
+daggers, view switching and attacking while airborne. Six rendered-bone audits
+confirm a frozen jump clock and independent, bounded leg sway. Ordinary jump
+height remains unchanged without Jump magic; rush, ground-finisher and weak-hit
+NPC counter regressions also pass.
 
 The ordinary-swing fatigue update passed 24 first-person game scenarios (1,351
 checks) on its final engine, plus 108 production swing-state scenarios and the

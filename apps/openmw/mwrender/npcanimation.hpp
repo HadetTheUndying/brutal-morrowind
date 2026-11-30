@@ -351,6 +351,10 @@ namespace MWRender
         void updatePlayerShadow();
         void syncBodyAwareness(float duration);
         void syncFirstPersonBodyPose(NpcAnimation& body, float duration);
+        bool mLevitationLegsActive = false;
+        float mLevitationLegTime = 0.f;
+        double mLevitationSwayTime = 0.;
+        std::array<osg::ref_ptr<RotateController>, 2> mLevitationLegControllers;
         void alignBodyAwareness(float duration);
         std::string bodyAwarenessGroup(
             const NpcAnimation& body, const std::string& group, bool sneaking, bool sprinting) const;
