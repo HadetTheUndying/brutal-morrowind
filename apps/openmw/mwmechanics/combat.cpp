@@ -276,7 +276,7 @@ namespace MWMechanics
                 if (progressive)
                 {
                     stamina.mGuardCostPaid = true;
-                    if (activeGuard && !godmode && attackerStats.getFatigue().getCurrent() <= 0.f)
+                    if (!godmode && attackerStats.getFatigue().getCurrent() <= 0.f)
                         stamina.mExhausted = true;
                 }
             }

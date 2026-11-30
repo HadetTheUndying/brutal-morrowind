@@ -2509,6 +2509,12 @@ namespace MWMechanics
         return it->second->getCharacterController().isCastingSpell();
     }
 
+    bool Actors::isMeleeAttackActive(const MWWorld::Ptr& ptr) const
+    {
+        const auto it = mIndex.find(ptr.mRef);
+        return it != mIndex.end() && it->second->getCharacterController().isBrutalMeleeAttackActive();
+    }
+
     bool Actors::isAttackingOrSpell(const MWWorld::Ptr& ptr) const
     {
         const auto it = mIndex.find(ptr.mRef);

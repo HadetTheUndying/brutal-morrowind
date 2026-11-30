@@ -124,6 +124,25 @@ namespace MWMechanics
             return false;
         }
 
+        bool hasMeleeDrawn(const MWWorld::Ptr& target)
+        {
+            if (!target.getClass().hasInventoryStore(target)
+                || target.getClass().getCreatureStats(target).getDrawState() != DrawState::Weapon)
+                return false;
+            int type = ESM::Weapon::None;
+            getActiveWeapon(target, &type);
+            return getWeaponType(type)->mWeaponClass == ESM::WeaponType::Melee;
+        }
+
+        bool targetAttackActive(const MWWorld::Ptr& target)
+        {
+            // Rejected Use input is not a melee attack. Keep the existing
+            // ranged/spell threat rules outside this melee change.
+            return hasMeleeDrawn(target)
+                ? MWBase::Environment::get().getMechanicsManager()->isMeleeAttackActive(target)
+                : target.getClass().getCreatureStats(target).getAttackingOrSpell();
+        }
+
         bool drawsMissile(const MWWorld::Ptr& target)
         {
             if (!target.getClass().hasInventoryStore(target)
@@ -326,6 +345,9 @@ namespace MWMechanics
             actorStats.mBrutalNpcGuardRequested = false;
             actorStats.mBrutalGuardBreakingAttack = false;
             actorStats.mBrutalFastPressure = 0;
+            storage.mDmCounter = {};
+            storage.mDmCounterTarget = {};
+            storage.publishCounterState(actor);
         };
         // No combat for dead creatures
         if (actorStats.isDead())
@@ -1234,6 +1256,8 @@ namespace MWMechanics
 
         if (darkMessiahMelee(actor, isDistantCombat))
         {
+            if (mDmCounter.active())
+                return; // Keep pursuit/attack in charge instead of starting a dodge/backstep.
             if (actor.getClass().getCreatureStats(actor).mBrutalNpcGuardRequested)
             {
                 mMovement.mPosition[0] = mMovement.mPosition[1] = 0.f;
@@ -1245,8 +1269,7 @@ namespace MWMechanics
             if (mCombatMove)
                 return;
             mMovement.mPosition[0] = mMovement.mPosition[1] = 0;
-            const bool targetAttacks = targetClass.isActor()
-                && targetClass.getCreatureStats(target).getAttackingOrSpell();
+            const bool targetAttacks = targetClass.isActor() && targetAttackActive(target);
             float chance = 0.f;
             if (mDmDodgeCooldown <= 0.f && distToTarget <= rangeAttackOfTarget)
             {
@@ -1363,6 +1386,16 @@ namespace MWMechanics
         }
     }
 
+    void AiCombatStorage::publishCounterState(const MWWorld::Ptr& actor) const
+    {
+        auto& stats = actor.getClass().getCreatureStats(actor);
+        stats.mBrutalCounterPhase = static_cast<int>(mDmCounter.mPhase);
+        stats.mBrutalCounterRequests = mDmCounter.mRequests;
+        stats.mBrutalCounterStarts = mDmCounter.mStarts;
+        stats.mBrutalCounterCancellations = mDmCounter.mCancellations;
+        stats.mBrutalTargetPassive = mDmTargetPassive;
+    }
+
     void AiCombatStorage::updateDarkMessiah(float duration, const MWWorld::Ptr& actor,
         const MWWorld::Ptr& target, CharacterController& characterController)
     {
@@ -1381,6 +1414,9 @@ namespace MWMechanics
             stats.mBrutalNpcGuardRequested = false;
             stats.mBrutalGuardBreakingAttack = false;
             mDmTargetGuardTime = 0.f;
+            mDmCounter = {};
+            mDmCounterTarget = {};
+            publishCounterState(actor);
             return;
         }
         const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
@@ -1391,6 +1427,36 @@ namespace MWMechanics
         const bool missileThreat = able && target == getPlayer() && MWMechanics::physicalProjectiles()
             && carriesShield(actor) && drawsMissile(target);
         const bool available = (able && getDistanceToBounds(actor, target) <= mAttackRange + 48.f) || missileThreat;
+        if (mDmCounterTarget.ptrOrEmpty() != target)
+        {
+            mDmCounter = {};
+            mDmCounterTarget = MWWorld::SafePtr(target);
+        }
+        const bool targetExhausted = target == getPlayer() && hasMeleeDrawn(target)
+            && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina
+            && targetStats.mBrutalStamina.mExhausted
+            && targetStats.getFatigue().getCurrent()
+                < targetStats.getFatigue().getBase() * BrutalStamina::ExhaustionReserve;
+        const bool counterAble = able && !stats.getHitRecovery() && !stats.mBrutalBackstabVictim
+            && !stats.mBrutalGroundFinisherVictim;
+        const bool hasReserve = stats.getFatigue().getCurrent()
+            >= std::max(1.f, stats.getFatigue().getBase() * BrutalCounter::MinimumReserve);
+        const bool actualAttack = characterController.isBrutalMeleeAttackActive();
+        if (mDmCounter.ready() && actualAttack)
+        {
+            mDmCounter.commit();
+            stats.mBrutalFastPressure = 0;
+        }
+        const bool wasCountering = mDmCounter.active();
+        mDmCounter.update(now, targetExhausted, counterAble, hasReserve, available,
+            actualAttack);
+        if (!wasCountering && mDmCounter.active())
+            stopCombatMove();
+        if (mDmCounter.ready())
+        {
+            stats.mBrutalNpcGuardRequested = false;
+            stats.mBrutalGuardUntil = 0.;
+        }
         // Count only a continuous guard the NPC can see at close range. A
         // newly raised guard starts over even if the lowered frame fell between updates.
         const bool observingGuard = available && target == getPlayer() && targetStats.mBrutalBlockRequested
@@ -1415,7 +1481,7 @@ namespace MWMechanics
                 mAttackCooldown = std::min(mAttackCooldown, .25f);
             }
         }
-        else if (available && target == getPlayer()
+        else if (!mDmCounter.active() && !targetExhausted && available && target == getPlayer()
             && ((stats.mBrutalFastPressure >= 2 && now - stats.mBrutalLastFastPressureAt <= 1.8
                     && now >= stats.mBrutalGuardReactAt)
                 || missileThreat)
@@ -1445,10 +1511,11 @@ namespace MWMechanics
             mDmRhythmTimer = 10.f + 5.f * Misc::Rng::rollClosedProbability(prng);
         }
         // PlayerNoAttackDelayToGoBersekerMode: a passive opponent invites the berserk rhythm.
-        if (target.getClass().isActor() && target.getClass().getCreatureStats(target).getAttackingOrSpell())
+        if (target.getClass().isActor() && targetAttackActive(target))
             mDmTargetPassive = 0.f;
         else if ((mDmTargetPassive += duration) >= 2.f)
             mDmBerserk = true;
+        publishCounterState(actor);
     }
 
     void AiCombatStorage::updateCombatMove(float duration)
@@ -1478,11 +1545,22 @@ namespace MWMechanics
     void AiCombatStorage::startAttackIfReady(const MWWorld::Ptr& actor, CharacterController& characterController,
         const ESM::Weapon* weapon, bool distantCombat, bool canShout)
     {
+        // Action selection can change after the per-frame defence update.
+        // Never carry a reserved melee cooldown bypass into a spell or shot.
+        if (mDmCounter.active() && (!weapon || !darkMessiahMelee(actor, distantCombat)))
+        {
+            mDmCounter.cancel();
+            publishCounterState(actor);
+        }
         if (actor.getClass().getCreatureStats(actor).mBrutalNpcGuardRequested)
             return;
+        if (mDmCounter.mPhase == BrutalCounter::Phase::Reaction)
+            return;
+        if (mDmCounter.ready() && mAttack)
+            return; // The native controller may still be lowering its shield.
         if (mReadyToAttack && characterController.readyToStartAttack())
         {
-            if (mAttackCooldown <= 0)
+            if (mAttackCooldown <= 0 || mDmCounter.ready())
             {
                 mAttack = true; // attack starts just now
                 actor.getClass().getCreatureStats(actor).setAttackingOrSpell(true);
@@ -1531,6 +1609,13 @@ namespace MWMechanics
 
     void AiCombatStorage::updateAttack(const MWWorld::Ptr& actor, CharacterController& characterController)
     {
+        if (mDmCounter.ready() && mAttack && !characterController.isBrutalMeleeAttackActive())
+        {
+            // Keep the selected request until a real windup accepts it, or
+            // updateDarkMessiah cancels/expires the bounded reservation.
+            actor.getClass().getCreatureStats(actor).setAttackingOrSpell(true);
+            return;
+        }
         if (actor.getClass().getCreatureStats(actor).mBrutalNpcGuardRequested)
             mAttack = false;
         if (mAttack)

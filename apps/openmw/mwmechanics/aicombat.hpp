@@ -2,6 +2,7 @@
 #define GAME_MWMECHANICS_AICOMBAT_H
 
 #include "aitemporarybase.hpp"
+#include "brutalcounter.hpp"
 
 #include <vector>
 #include "aitimer.hpp"
@@ -87,6 +88,9 @@ namespace MWMechanics
         float mDmTargetGuardTime = 0.f;
         float mDmChargedHold = 0.f;
         bool mDmBackstep = false; // owns the timed melee retreat, not a ranged actor's backing up
+        BrutalCounter::State mDmCounter;
+        MWWorld::SafePtr mDmCounterTarget;
+        void publishCounterState(const MWWorld::Ptr& actor) const;
         // Pursuit is independent of attack readiness: a withdrawing target may need
         // following through the whole authored swing, even while already in reach.
         bool mDmPursuing = false;

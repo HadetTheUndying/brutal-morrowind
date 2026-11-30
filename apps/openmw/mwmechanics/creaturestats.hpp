@@ -185,6 +185,11 @@ namespace MWMechanics
         bool mBrutalGuardBreakingAttack = false; // Latched when the NPC chooses its next attack.
         int mBrutalGuardBlocks = 0;
         BrutalStamina::State mBrutalStamina;
+        int mBrutalCounterPhase = 0;
+        unsigned mBrutalCounterRequests = 0;
+        unsigned mBrutalCounterStarts = 0;
+        unsigned mBrutalCounterCancellations = 0;
+        float mBrutalTargetPassive = 0.f;
         // ACT_GRAB_WEAPON, transient and observed by the audit: 0 none, 1 going to the item,
         // 2 crouching for it; the record of the item and the count of items taken.
         int mBrutalPickupPhase = 0;

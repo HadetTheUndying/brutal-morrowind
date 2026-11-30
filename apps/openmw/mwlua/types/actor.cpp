@@ -1258,6 +1258,11 @@ namespace MWLua
             result["lastBlockedFastAt"] = stats.mBrutalStamina.mLastBlockedFastAt;
             result["attackRecoveryUntil"] = stats.mBrutalStamina.mRecoveryUntil;
             result["attackExhausted"] = stats.mBrutalStamina.mExhausted;
+            result["counterPhase"] = stats.mBrutalCounterPhase;
+            result["counterRequests"] = stats.mBrutalCounterRequests;
+            result["counterStarts"] = stats.mBrutalCounterStarts;
+            result["counterCancellations"] = stats.mBrutalCounterCancellations;
+            result["targetPassive"] = stats.mBrutalTargetPassive;
             result["pickupPhase"] = stats.mBrutalPickupPhase;
             result["pickupTarget"] = stats.mBrutalPickupTarget.serializeText();
             result["pickups"] = stats.mBrutalPickups;

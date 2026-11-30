@@ -26,7 +26,9 @@ When a guarded impact empties the player's fatigue, the current stroke finishes
 but queued continuation is discarded. New melee attacks become available after
 15% of base maximum fatigue has recovered. Input during this pause does not
 suppress recovery. Switching equipment does not clear the exhaustion reserve.
-Charged guard-breaking contacts retain their one-third attacker cost.
+An incidental interception by a lowered shield also triggers exhaustion when
+its existing contact cost empties fatigue. Charged guard-breaking contacts
+retain their one-third attacker cost.
 
 NPC melee defensive costs are multiplied by 0.85. Block skill still scales
 these costs by `1.25 - 0.005 * clamp(Block, 0, 100)`. A light block therefore
@@ -35,6 +37,27 @@ heavy contact costs twice that amount. Player defensive costs and projectile
 block costs retain their previous formulas. Disabling Brutal stamina restores
 the previous recovery and attack-cost behavior. These runtime states reset on
 loading a save; the NPC's decision to guard against a drawn bow is separate.
+
+## NPC response to melee exhaustion
+
+A melee NPC that sees an exhausted melee player nearby reserves one ordinary
+counterattack per exhaustion episode. It reacts for 0.25 seconds and then gives
+that attack priority over its ordinary cooldown, guard re-entry, dodges and
+backsteps. Normal pursuit closes to actual attack range. The reservation expires
+after 1.5 seconds if the attack cannot start; it does not extend weapon reach.
+Once started, the original windup, hit checks, interruption and recovery play
+normally. An ordinary attack already in progress counts as the response.
+
+The NPC needs at least 15% of its own base fatigue to reserve the counter.
+Loss of visibility, actual hurt/knockdown or other incapacity cancels priority.
+If the player recovers before the counter starts, priority is cancelled too.
+Normal attack cooldowns are retained; there is no forced follow-up series.
+Old fast-contact pressure cannot re-raise a guard while the player is unable
+to start another melee attack. Ordinary defence still keeps its 2.4-second cap.
+
+Melee passivity and dodge-threat decisions use actual native attack activity,
+including a held charge and recovery, rather than rejected Use input. Ranged
+and spell threat decisions and bow guard behaviour retain their existing rules.
 
 ## NPC pursuit and combat distance
 
@@ -159,6 +182,19 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The counterattack update passed 15 first-person AI scenarios plus three
+sprint/ground-finisher regressions (18 runs, 694 checks) on the final build.
+Cases include held/repeated rejected input, full and partial player reserves,
+longsword/mace and imperial/tower/chitin shields, approach, distant timeout,
+loss of sight behind solid crates, early player recovery, low NPC reserve,
+native kick interruption before the counter hit, and an ordinary vulnerable
+NPC. Equipped NPC weapon IDs are checked during combat. A separate real
+lowered-shield contact verifies exhaustion at zero fatigue. Native animation
+keys authenticate both the start and normal recovery of committed attacks.
+The production counter state helper passed 324 simulation scenarios, and all
+135 fatigue-helper model cases still pass. Ordinary attack, collision and
+damage rules remain the acceptance oracle; a counter is an attempt to strike.
 
 The fatigue change passed 21 first-person stamina scenarios and three
 sprint/ground-finisher regressions (24 runs, 711 checks). These cover sword,
