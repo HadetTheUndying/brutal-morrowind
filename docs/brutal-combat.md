@@ -1,0 +1,107 @@
+# Combat fixes after 0.3.3
+
+This describes the current development branch. The changes below run in the
+engine and bundled Lua scripts. The Dark Messiah importer and its generated
+animations are unchanged: the required import recipe remains **38**. Existing
+imports from 0.3.2 and 0.3.3 can be reused when updating the package.
+
+## NPC pursuit and combat distance
+
+Armed melee NPCs keep following a retreating target during their full windup.
+Attack entry uses the selected animation set's time to contact and the speed at
+which the gap is opening, accounting for the attacker's own continued approach.
+Physical weapon reach, movement and turn speeds, hit strength and damage are
+unchanged.
+
+When a target runs around an NPC, pursuit now continues to the navigator's
+existing inner stopping distance. The choice to run also considers the target's
+speed, so fast lateral movement does not leave the NPC standing at the range
+edge. Guards, dodges and group spacing retain control of their tactical movement.
+The pause between armed melee attacks counts down after animation recovery,
+including while pursuing a target outside attack range. The existing calm
+2–3.5-second and berserk 0–1-second pauses are retained.
+
+A melee NPC's timed backward step stops when its timer expires or the action is
+cancelled. This movement has separate ownership from a ranged NPC's retreat;
+ending the melee step does not clear an archer's backing-up movement.
+
+Unarmed spellcasters choose usable combat magic before searching for a loose
+weapon. If their previous offensive spell is still active, they retain the
+spell's combat distance and wait to cast again instead of switching to fists
+and charging. A ready weapon or another usable action can still take priority.
+Weapon pickup remains available when casting is unavailable, for example because
+of insufficient magicka or silence. Ranged weapons retain their own combat
+distance and retreat logic.
+
+An archer's close-range kick now identifies the equipped weapon by its reference
+number. An inventory pointer resolving to another copy of the same item no
+longer discards the contact. Changing the equipped weapon still cancels the kick.
+
+Implementation: [AI movement](../apps/openmw/mwmechanics/aicombat.cpp),
+[action selection](../apps/openmw/mwmechanics/aicombataction.cpp),
+[spell selection](../apps/openmw/mwmechanics/spellpriority.cpp), and
+[character controller](../apps/openmw/mwmechanics/character.cpp).
+
+## Weapon-clinch entry and camera
+
+The arms, item-grip animation and camera motion start together at contact while
+the opponent approaches the paired position. Alignment no longer freezes the
+first pose or restarts the animation and contest clock. The contest runs once
+for the original 43/30-second interval; three fresh Attack presses win, and
+holding Attack does not repeatedly add presses. The outcome is evaluated at the
+deadline. Menus pause the contest and animation together.
+
+During entry and contest, Dark Messiah directs the view from the player's eyes
+toward the opponent's animated chest, with the separate head-motion track added
+on top. The port now follows the corresponding native body head and NPC Spine2
+joints throughout both phases. It no longer levels the pitch during alignment.
+The angle follows actor proportions and poses; there is no fixed dagger-specific
+camera rotation or extra grip turn.
+
+## Dual-dagger shoulders
+
+The anatomical arm retarget preserves the palms and native segment lengths by
+translating the clavicles. In the high dagger-clinch pose this could bring the
+open ends of sleeves in front of the eye. The separate first-person torso is
+hidden during the paired animation, making those ends look detached. A wider
+first-person field of view makes this more visible; it also occurs at 60 degrees
+and with the blade-contact correction disabled.
+
+During this pose the clavicles and shoulder joints now follow the native body
+shoulders. Each upper arm spans from that shoulder to its existing elbow. Its
+length adapts while the forearm's local transform compensates for the changed
+parent. The evaluated world transforms of the forearms, hands, fingers and both
+weapons stay in place, preserving the authored grips and blade contact. The
+shoulder attachment blends in and returns smoothly on exit or cancellation.
+It does not move the camera or require regenerating animation files.
+
+Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
+[pose correction](../apps/openmw/mwrender/clinchpose.cpp), and
+[head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
+
+## Validation
+
+The pursuit changes passed 223 real-game checks in isolated Linux profiles,
+including circular and backward movement, five melee loadouts with different
+weapon grips, round and tower shields, guards, ranged weapons, magic, the archer
+kick, low fatigue, long fights and four simultaneous native AI pursuers. Melee
+attacks and contacts came from the running game rather than injected NPC hits.
+
+The final combined build passed another 20 first-person gameplay runs with 430
+checks. These covered first-person FOV 60/69/90/110, bare arms, clothing and
+steel/ebony/daedric armor; NPC short, long and two-handed blades; round and tower
+shields; victory at 30 FPS, loss, outside interference, unequipping, save/load
+during a clinch, menu pause/resume and restoration of controls and body visibility.
+Sword, staff, spear and claymore runs also checked the shared camera change.
+
+A separate 180-frame diagnostic run compared actual world matrices before and
+after shoulder attachment on the same rendered frame. The maximum coefficient
+difference for the hands, weapon nodes and camera was 0.000184; shoulder-anchor
+error stayed below 0.000187 world units. Only the upper-arm span changed, reaching
+approximately 1.433 times its original length in that run. The largest final
+blade-contact gap across the accepted gameplay runs was 0.000261 world units.
+First-person images were reviewed alongside these measurements. Diagnostic
+logging is excluded from the product build.
+
+These are local Linux gameplay results; Windows gameplay was not rerun for these
+changes. The released 0.3.3 package predates the fixes described here.

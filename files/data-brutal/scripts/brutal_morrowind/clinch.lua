@@ -42,7 +42,7 @@ local function headMotion(state)
     local clips,gripPitch=headClips()
     local clip=clips[state.group]
     if not clip or not clip.frames or #clip.frames<1 then return end
-    local position=state.phase=='align' and 0 or math.max(0,math.min(#clip.frames-1,state.elapsed*clip.fps))
+    local position=math.max(0,math.min(#clip.frames-1,state.elapsed*clip.fps))
     local lo=math.floor(position)+1
     local a,b=clip.frames[lo],clip.frames[math.min(lo+1,#clip.frames)]
     local f=position-math.floor(position)
@@ -54,7 +54,7 @@ local function headMotion(state)
     if gripPitch then
         -- Follow the grip during the contest and ease back into the authored
         -- camera on either exit.
-        local t=state.group=='brutal_clinch' and (state.phase=='align' and 0 or state.elapsed/.22)
+        local t=state.group=='brutal_clinch' and state.elapsed/.22
             or 1-state.elapsed/.5
         t=math.max(0,math.min(1,t))
         gripOffset=gripPitch*t*t*(3-2*t)

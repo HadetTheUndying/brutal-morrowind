@@ -1,3 +1,17 @@
+Brutal Morrowind Unreleased
+----------------------------
+
+    These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
+
+    Combat: Follow the opponent's chest with the camera during a weapon clinch, as in Dark Messiah. Keep dual-dagger sleeves attached at the shoulders while preserving the hand poses and blade contact.
+    AI: Keep melee pursuit active to the navigator's existing inner stopping distance and use running when a moving target outpaces walking. Account for the attacker's continued approach when choosing where to start a full windup. Count the pause between melee attacks after recovery even outside strike range, so circling targets do not strand an NPC at the edge of attack range.
+    Combat: Start clinch arms, weapon grips and camera together during the approach, without freezing and replaying the entry after alignment.
+    AI: End a melee NPC's timed step back when it expires or is cancelled, without clearing an archer's separate backing-up movement.
+    Combat: Fix NPC archers playing a close-range kick without contact when the saved weapon pointer resolves to an inventory copy. The kick still cancels if its equipped weapon changes.
+    Improved melee AI closes on retreating targets and follows through full windups. Attack entry accounts for weapon animation timing, while guards, dodges and group spacing retain control of their movement.
+    Unarmed spellcasters use available combat magic instead of abandoning it to search for a loose weapon. Weapon pickup remains available when they cannot cast.
+    Pure spellcasters retain their spell's combat distance while its previous effect is active, instead of briefly switching to fists and charging the target. They wait to cast again until the effect allows it.
+
 Brutal Morrowind 0.3.3
 ----------------------------
 

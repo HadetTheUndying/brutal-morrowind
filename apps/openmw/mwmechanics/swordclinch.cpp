@@ -97,10 +97,9 @@ namespace MWMechanics
         const auto playerWeapon = clinchSword(player, true), opponentWeapon = clinchSword(opponent, false);
         if (playerWeapon.isEmpty() || opponentWeapon.isEmpty())
             return false;
-        // The contest is authored for a pair on one level. With the opponent a step or
-        // more above or below (stairs, a ledge, a crate) the level camera loses it and
-        // the blade fit would drag the arms off the shoulders; the timed parry then
-        // ends as an ordinary deflection with the attacker's recoil.
+        // The contest is authored for a pair on one level. A step, ledge or crate
+        // can put blade contact outside the paired pose's reach; the timed
+        // parry then ends as an ordinary deflection with the attacker's recoil.
         constexpr float maximumHeightDifference = 24.f;
         if (std::abs(opponent.getRefData().getPosition().pos[2] - player.getRefData().getPosition().pos[2])
             > maximumHeightDifference)
@@ -335,8 +334,10 @@ namespace MWMechanics
             session.lastPlayerPosition = session.player.getRefData().getPosition().asVec3();
             session.lastOpponentPosition = session.opponent.getRefData().getPosition().asVec3();
             publishSwordClinch();
-            playerController.playSwordClinch("brutal_clinch", 0.f);
-            opponentController.playSwordClinch("brutal_clinch", 0.f);
+            // Start the arms and their item-grip keys together, as in DM. The
+            // placement below must not freeze or later restart that animation.
+            playerController.playSwordClinch("brutal_clinch");
+            opponentController.playSwordClinch("brutal_clinch");
             world->clearActorExternalVelocity(session.player);
             world->clearActorExternalVelocity(session.opponent);
             // As the original: at once, facing the player, on the floor below the spot, and
@@ -354,8 +355,8 @@ namespace MWMechanics
                 session.direction = session.forward;
                 session.distance = (floor.mHitPos - session.lastPlayerPosition)
                     * session.forward;
-                // The original teleports. Here the same placement is a short glide, with the
-                // guard still held, so the opponent never visibly jumps.
+                // The original teleports. Here the same placement is a short glide
+                // alongside the entry animation, so the opponent never visibly jumps.
                 session.placeFrom = session.lastOpponentPosition;
                 session.placeTo = floor.mHitPos;
                 session.placeYawFrom = session.opponent.getRefData().getPosition().rot[2];
@@ -398,9 +399,30 @@ namespace MWMechanics
             }
         };
 
+        // DM's versus input handler aims from the player's eyes at the
+        // opponent's animated chest throughout entry and contest. Levelling
+        // the pitch loses that framing as the opponent leans into the pair.
+        const float pairYaw = std::atan2(session.direction.x(), session.direction.y());
+        osg::Vec3f playerLook(0.f, 0.f, pairYaw);
+        if (session.phase <= 2)
+        {
+            const auto* playerAnimation = dynamic_cast<MWRender::NpcAnimation*>(world->getAnimation(session.player));
+            const auto* body = playerAnimation ? playerAnimation->getBodyAwarenessAnimation() : nullptr;
+            const auto* opponentAnimation = world->getAnimation(session.opponent);
+            const auto eye = body ? body->getBoneWorldMatrix("Bip01 Head") : std::nullopt;
+            const auto chest = opponentAnimation ? opponentAnimation->getBoneWorldMatrix("Bip01 Spine2") : std::nullopt;
+            if (eye && chest)
+            {
+                const osg::Vec3f direction = chest->getTrans() - eye->getTrans();
+                const float horizontal = std::hypot(direction.x(), direction.y());
+                if (horizontal > 1.f)
+                    playerLook.set(
+                        std::atan2(-direction.z(), horizontal), 0.f, std::atan2(direction.x(), direction.y()));
+            }
+        }
         if (session.phase == 1)
         {
-            const float yaw = std::atan2(session.direction.x(), session.direction.y());
+            const float yaw = pairYaw;
             bool facing = true;
             if (session.placing)
             {
@@ -424,10 +446,10 @@ namespace MWMechanics
             {
                 if (session.placing && actor == session.opponent)
                     continue;
-                const float targetYaw = actor == session.player ? yaw : yaw + osg::PIf;
+                const float targetYaw = actor == session.player ? playerLook.z() : yaw + osg::PIf;
                 const auto& position = actor.getRefData().getPosition();
                 const float difference = std::remainder(targetYaw - position.rot[2], 2.f * osg::PIf);
-                const float pitch = actor == session.player ? -position.rot[0] : 0.f;
+                const float pitch = actor == session.player ? playerLook.x() - position.rot[0] : 0.f;
                 facing = facing && std::abs(difference) < .035f && std::abs(pitch) < .035f;
                 const float maxTurn = 7.f * dt;
                 world->rotateObject(actor,
@@ -474,16 +496,23 @@ namespace MWMechanics
                 session.playerOrigin = playerPosition;
                 session.opponentGoal = opponentPosition;
                 session.phase = 2;
-                session.age = 0.f;
                 velocity = {};
-                // Preserve the original complete hold and tempo for both actors.
-                // The three-press progress is compared only at its deadline.
-                playerController.playSwordClinch("brutal_clinch", 1.f);
-                opponentController.playSwordClinch("brutal_clinch", 1.f);
+                // Placement is settled; the original clip and click window keep
+                // running from contact, without replaying the entry grip keys.
             }
         }
-        else if (session.phase == 2)
+        if (session.phase <= 2)
         {
+            if (session.phase == 2)
+            {
+                const auto& position = session.player.getRefData().getPosition();
+                const float maxTurn = 7.f * dt;
+                world->rotateObject(session.player,
+                    osg::Vec3f(std::clamp(playerLook.x() - position.rot[0], -maxTurn, maxTurn), 0.f,
+                        std::clamp(
+                            std::remainder(playerLook.z() - position.rot[2], 2.f * osg::PIf), -maxTurn, maxTurn)),
+                    true);
+            }
             if (session.age >= session.duration)
                 endContest(session.clicks >= session.requiredClicks);
         }
