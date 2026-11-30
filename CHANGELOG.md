@@ -6,12 +6,10 @@ Brutal Morrowind 0.3.4
     Clinches, finishers and first-person view: Fixed detached shoulders and visible gaps between the arms and body during dual-dagger clinches, including at wider fields of view.
     Clinches, finishers and first-person view: Fixed NPCs standing up or moving during a ground finisher started just before they recover. Victims stay prone throughout the execution, and surviving victims are released if it is interrupted.
     Clinches, finishers and first-person view: Fixed robes and bulky cuirasses protruding into the first-person view when looking up or crouching in Dark Messiah animation mode.
-    Combat and fatigue: Player melee swings, including misses, now spend a modest amount of fatigue based on weapon weight and charge. The first quick attacks stay cheap, with a gradual increase during sustained quick attacks.
-    Combat and fatigue: Natural fatigue recovery pauses during melee attacks and held charges.
-    Combat and fatigue: Repeated light attacks into an active guard become progressively more expensive. The first two impacts remain inexpensive, with later impacts capped at 25% of base maximum fatigue. This replaces the ordinary swing cost instead of adding to it.
-    Combat and fatigue: Exhausted players can still attack at reduced physical strength, but cannot stagger, knock down or break an opponent's guard. Blocking these weak strikes costs the defender no fatigue.
-    Combat and fatigue: Sprint attacks start by releasing a charged attack during a sprint. Jumping while charging can enter a falling attack, and spear and halberd sprint attacks preserve incoming momentum.
-    Combat and fatigue: Normal kicks that kill an NPC transfer their full impact into ragdoll motion, without slow motion.
+    Combat and fatigue: Melee attacks now spend fatigue based on weapon weight and charge. Repeated quick attacks gradually cost more, especially into an active block.
+    Combat and fatigue: Fatigue does not regenerate during attacks or held charges. Exhausted attacks are weaker, cannot stagger and do not drain the defender's fatigue on block.
+    Combat and fatigue: Sprint and falling attacks follow Dark Messiah's charged-attack controls. Spear and halberd sprint attacks preserve momentum.
+    Combat and fatigue: Lethal kicks immediately send NPCs into ragdoll with the kick's momentum, without slow motion.
     NPC combat: Melee NPCs close on retreating and circling targets more effectively, run when needed and follow through their attack windups. Flanking uses smoother steps and consistent movement speed.
     NPC combat: NPC melee blocks cost 15% less fatigue. NPCs respond more actively to an exhausted player and are less vulnerable to repeated light-hit stun locks.
     NPC combat: Shield users react to aimed player missiles with a short delay, rather than raising their shield whenever a bow is drawn.

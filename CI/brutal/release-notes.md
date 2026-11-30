@@ -8,12 +8,10 @@
 
 ## Combat and fatigue
 
-- Player melee swings, including misses, now spend a modest amount of fatigue based on weapon weight and charge. The first quick attacks stay cheap, with a gradual increase during sustained quick attacks.
-- Natural fatigue recovery pauses during melee attacks and held charges.
-- Repeated light attacks into an active guard become progressively more expensive. The first two impacts remain inexpensive, with later impacts capped at 25% of base maximum fatigue. This replaces the ordinary swing cost instead of adding to it.
-- Exhausted players can still attack at reduced physical strength, but cannot stagger, knock down or break an opponent's guard. Blocking these weak strikes costs the defender no fatigue.
-- Sprint attacks start by releasing a charged attack during a sprint. Jumping while charging can enter a falling attack, and spear and halberd sprint attacks preserve incoming momentum.
-- Normal kicks that kill an NPC transfer their full impact into ragdoll motion, without slow motion.
+- Melee attacks now spend fatigue based on weapon weight and charge. Repeated quick attacks gradually cost more, especially into an active block.
+- Fatigue does not regenerate during attacks or held charges. Exhausted attacks are weaker, cannot stagger and do not drain the defender's fatigue on block.
+- Sprint and falling attacks follow Dark Messiah's charged-attack controls. Spear and halberd sprint attacks preserve momentum.
+- Lethal kicks immediately send NPCs into ragdoll with the kick's momentum, without slow motion.
 
 ## NPC combat
 
