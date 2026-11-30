@@ -1,20 +1,18 @@
 Brutal Morrowind 0.3.4
 ----------------------------
 
-    Clinches, finishers and first-person view: Fixed clinch entry desynchronization: arm movement, weapon grips and camera motion now start together, without freezing and restarting the arms.
-    Clinches, finishers and first-person view: Restored camera motion and tracking of the opponent during the clinch struggle.
-    Clinches, finishers and first-person view: Fixed detached shoulders and visible gaps between the arms and body during dual-dagger clinches, including at wider fields of view.
-    Clinches, finishers and first-person view: Fixed NPCs standing up or moving during a ground finisher started just before they recover. Victims stay prone throughout the execution, and surviving victims are released if it is interrupted.
-    Clinches, finishers and first-person view: Fixed robes and bulky cuirasses protruding into the first-person view when looking up or crouching in Dark Messiah animation mode.
-    Combat and fatigue: Melee attacks now spend fatigue based on weapon weight and charge. Repeated quick attacks gradually cost more, especially into an active block.
-    Combat and fatigue: Fatigue does not regenerate during attacks or held charges. Exhausted attacks are weaker, cannot stagger and do not drain the defender's fatigue on block.
-    Combat and fatigue: Sprint and falling attacks follow Dark Messiah's charged-attack controls. Spear and halberd sprint attacks preserve momentum.
-    Combat and fatigue: Lethal kicks immediately send NPCs into ragdoll with the kick's momentum, without slow motion.
-    NPC combat: Melee NPCs close on retreating and circling targets more effectively, run when needed and follow through their attack windups. Flanking uses smoother steps and consistent movement speed.
-    NPC combat: NPC melee blocks cost 15% less fatigue. NPCs respond more actively to an exhausted player and are less vulnerable to repeated light-hit stun locks.
-    NPC combat: Shield users react to aimed player missiles with a short delay, rather than raising their shield whenever a bow is drawn.
-    NPC combat: Fixed close-range archer kicks playing without contact.
-    NPC combat: Unarmed spellcasters use available combat magic, and casters keep their spell's combat distance while waiting to cast again.
+    Combat animations and first-person view: Fixed clinch entry desynchronization: arm movement, weapon grips and camera motion now start together, without freezing and restarting the arms.
+    Combat animations and first-person view: Restored camera motion and tracking of the opponent during the clinch struggle.
+    Combat animations and first-person view: Fixed detached shoulders and visible gaps between the arms and body during dual-dagger clinches, including at wider fields of view.
+    Combat animations and first-person view: Fixed NPCs standing up or moving during a ground finisher started just before they recover. Victims stay prone throughout the execution, and surviving victims are released if it is interrupted.
+    Combat animations and first-person view: Fixed robes and bulky cuirasses protruding into the first-person view when looking up or crouching in Dark Messiah animation mode.
+    Combat animations and first-person view: Sprint and falling attacks follow Dark Messiah's charged-attack controls. Spear and halberd sprint attacks preserve momentum.
+    Combat animations and first-person view: Fixed kicks: lethal hits immediately carry the kick's momentum into ragdoll without slow motion, and close-range archer kicks require contact.
+    Balance: Melee attacks now spend fatigue based on weapon weight and charge. Repeated quick attacks gradually cost more, especially into an active block.
+    Balance: Fatigue does not regenerate during attacks or held charges. Exhausted attacks are weaker, cannot stagger and do not drain the defender's fatigue on block.
+    Balance: Melee NPCs pursue retreating or circling targets more effectively and flank more smoothly.
+    Balance: NPC blocks cost 15% less fatigue. NPCs counter exhausted players and resist light-attack stun locks.
+    Balance: Shield users react to aimed missiles after a short delay. Spellcasters use combat magic and keep their distance.
     Movement and magic: Hoptoad and other Jump effects add their full magical bonus to the kinetic Acrobatics jump, without a separate magic-bonus cap. Ordinary jumps retain their existing curve.
     Movement and magic: Levitation speed respects effect strength, Speed and encumbrance. First-person legs hold an airborne pose with gentle independent sway instead of running in midair.
     Stability: Changing animation sets, teleporting or becoming paralyzed no longer leaves the affected special attack or finisher active.
