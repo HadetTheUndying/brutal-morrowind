@@ -990,10 +990,16 @@ namespace MWLua
             state["renderScale"] = scale;
             state["collisionHalfExtents"] = world->getHalfExtents(ptr);
             state["visualHalfExtents"] = world->getHalfExtents(ptr, true);
+            state["onGround"] = world->isOnGround(ptr);
             const auto* animation = world->getAnimation(ptr);
             state["hasAnimation"] = animation != nullptr;
             if (!animation)
                 return state;
+            state["legsYawRadians"] = animation->getLegsYawRadians();
+            state["upperBodyYawRadians"] = animation->getUpperBodyYawRadians();
+            state["hasRootRotationController"] = animation->hasRootRotationControllerForAudit();
+            if (const auto root = animation->getBoneWorldMatrix("Bip01"))
+                state["rootForward"] = osg::Matrixf::transform3x3(osg::Vec3f(0, 1, 0), *root);
             for (const auto& [field, bone] : std::array<std::pair<const char*, const char*>, 16>{ {
                 { "head", "Bip01 Head" }, { "neck", "Bip01 Neck" }, { "pelvis", "Bip01 Pelvis" },
                 { "waist", "Bip01 Spine1" },

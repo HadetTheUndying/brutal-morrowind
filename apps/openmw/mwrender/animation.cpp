@@ -429,6 +429,35 @@ namespace
         return rules;
     }
 
+    osg::ref_ptr<const SceneUtil::AnimBlendRules> npcFallbackPoseRules(bool locomotion, bool weapon)
+    {
+        static const osg::ref_ptr<const SceneUtil::AnimBlendRules> movement = new SceneUtil::AnimBlendRules(
+            std::vector<SceneUtil::AnimBlendRules::BlendRule>{
+                { "*", "*", "*", "*", .2f, "linear" },
+            });
+        static const osg::ref_ptr<const SceneUtil::AnimBlendRules> immediate = new SceneUtil::AnimBlendRules(
+            std::vector<SceneUtil::AnimBlendRules::BlendRule>{
+                { "*", "*", "*", "*", 0.f, "linear" },
+            });
+        static const osg::ref_ptr<const SceneUtil::AnimBlendRules> combat = new SceneUtil::AnimBlendRules(
+            std::vector<SceneUtil::AnimBlendRules::BlendRule>{
+                { "*", "*", "*", "*", .1f, "linear" },
+            });
+        return locomotion ? movement : weapon ? combat : immediate;
+    }
+
+    class UnkeyedNpcRoot : public SceneUtil::NodeCallback<UnkeyedNpcRoot, NifOsg::MatrixTransform*>
+    {
+    public:
+        void operator()(NifOsg::MatrixTransform* node, osg::NodeVisitor* visitor)
+        {
+            // A clip without a root track still needs an unposed base each
+            // frame before the procedural leg rotation is applied.
+            node->setRotation(node->mRotationScale);
+            traverse(node, visitor);
+        }
+    };
+
     osg::ref_ptr<const SceneUtil::AnimBlendRules> clinchArmBlendRules()
     {
         // Only the paired sword action opts the private first-person arms into
@@ -2074,6 +2103,21 @@ namespace MWRender
             return asCallback;
     }
 
+    bool Animation::usesNpcCombatPoseHistory() const
+    {
+        if (!mNpcCombatWalking || !Settings::game().mBrutalEnabled || !Settings::game().mDarkMessiahNpcCombat
+            || mPtr.isEmpty() || mPtr == MWBase::Environment::get().getWorld()->getPlayerPtr()
+            || !mPtr.getClass().isNpc() || !mPtr.getRefData().getCustomData()
+            || mPtr.getClass().getCreatureStats(mPtr).isDead())
+            return false;
+        int weaponType = ESM::Weapon::None;
+        MWMechanics::getActiveWeapon(mPtr, &weaponType);
+        return weaponType > ESM::Weapon::None
+            && MWMechanics::getWeaponType(weaponType)->mWeaponClass == ESM::WeaponType::Melee
+            && std::any_of(mAnimSources.begin(), mAnimSources.end(),
+                [](const auto& source) { return source->mImportedNpcBlending; });
+    }
+
     void Animation::resetActiveGroups()
     {
         if (mDeferActiveGroupReset)
@@ -2090,6 +2134,12 @@ namespace MWRender
         for (auto it = mActiveControllers.begin(); it != mActiveControllers.end(); ++it)
         {
             osg::Node* node = it->first;
+            if (!mPtr.isEmpty() && mPtr != MWBase::Environment::get().getWorld()->getPlayerPtr() && mPtr.getClass().isNpc()
+                && dynamic_cast<RotateController*>(it->second.get()))
+                if (auto* nif = dynamic_cast<NifOsg::MatrixTransform*>(node))
+                    // Do not leave the last procedural rotation behind when
+                    // the next animation has no controller for this bone.
+                    nif->setRotation(nif->mRotationScale);
             node->removeUpdateCallback(it->second);
 
             // Should be no longer needed with OSG 3.4
@@ -2110,6 +2160,8 @@ namespace MWRender
                 time->setTimePtr(std::shared_ptr<float>());
             return; // addControllers also attaches head/spine rotations: keep those suspended.
         }
+
+        const bool npcCombatPoseHistory = usesNpcCombatPoseHistory();
 
         for (size_t blendMask = 0; blendMask < sNumBlendMasks; blendMask++)
         {
@@ -2152,6 +2204,19 @@ namespace MWRender
                 // captures the last displayed pose instead of recreating a raw controller.
                 const bool bodyCrouchState = useBodyCrouchTransitions();
                 const bool primaryCrouchState = usePrimaryCrouchTransitions();
+                // Stock fallback turns/idles must participate in the same pose
+                // history as imported movement. Other stock actions update that
+                // history as well. A short lower-body weapon fade also covers
+                // returning from a turn to an already playing attack; arm poses
+                // and attack clocks retain their timing.
+                const bool npcFallbackHistory = npcCombatPoseHistory
+                    && !Settings::game().mSmoothAnimTransitions && !animsrc->mImportedNpcBlending;
+                const bool npcLocomotion = stateData.mGroupname.starts_with("walk")
+                    || stateData.mGroupname.starts_with("run") || stateData.mGroupname.starts_with("turn")
+                    || stateData.mGroupname.starts_with("idle") || stateData.mGroupname.starts_with("sneak");
+                const auto poseRules = npcFallbackHistory
+                    ? npcFallbackPoseRules(npcLocomotion, blendMask == 0 && stateData.mGroupname.starts_with("weapon"))
+                    : animsrc->mAnimBlendRules;
 
                 for (AnimSource::ControllerMap::iterator it = animsrc->mControllerMap[blendMask].begin();
                      it != animsrc->mControllerMap[blendMask].end(); ++it)
@@ -2159,7 +2224,8 @@ namespace MWRender
                     osg::ref_ptr<osg::Node> node = getNodeMap().at(
                         it->first); // this should not throw, we already checked for the node existing in addAnimSource
 
-                    const bool useSmoothAnims = Settings::game().mSmoothAnimTransitions || animsrc->mImportedNpcBlending;
+                    const bool useSmoothAnims = Settings::game().mSmoothAnimTransitions
+                        || animsrc->mImportedNpcBlending || npcFallbackHistory;
 
                     osg::Callback* callback = it->second->getAsCallback();
                     // Keep a newly created item callback alive until the node
@@ -2244,7 +2310,7 @@ namespace MWRender
                             && (useSmoothAnims || slideArmState || clinchArmState || familyArmState || bodyCrouchState || primaryCrouchNode))
                         {
                             auto rules = bodyCrouchState ? bodyCrouchBlendRules(useSmoothAnims ? animsrc->mAnimBlendRules : nullptr) : clinchArmState ? (animsrc->mImportedFarArms ? familyClinchArmBlendRules() : clinchArmBlendRules())
-                                : useSmoothAnims ? animsrc->mAnimBlendRules
+                                : useSmoothAnims ? poseRules
                                 : slideArmState ? slideArmBlendRules(stateData.mGroupname, stateData.mStartKey)
                                 : familyArmState ? animsrc->mAnimBlendRules : nullptr;
                             if (primaryCrouchNode)
@@ -2253,16 +2319,16 @@ namespace MWRender
                             callback = handleBlendTransform<NifAnimBlendController>(node, it->second,
                                 mAnimBlendControllers, stateData, rules, active->second);
                         }
-                        else if (playerArm)
-                            // Old callbacks were removed above. A kick, ordinary
-                            // idle or another action now owns these nodes directly;
-                            // no stale slide interpolation/group survives to return.
+                        else if (playerArm || (!mPtr.isEmpty() && mPtr.getClass().isNpc()))
+                            // A raw callback now owns this node. Its last displayed
+                            // pose must not be replaced by stale cached history
+                            // when scoped blending becomes active again.
                             mAnimBlendControllers.erase(node);
                     }
                     else if (useSmoothAnims && dynamic_cast<osgAnimation::Bone*>(node.get()))
                     {
                         callback = handleBlendTransform<BoneAnimBlendController>(node, it->second,
-                            mBoneAnimBlendControllers, stateData, animsrc->mAnimBlendRules, active->second);
+                            mBoneAnimBlendControllers, stateData, poseRules, active->second);
                     }
 
                     node->addUpdateCallback(callback);
@@ -2911,41 +2977,9 @@ namespace MWRender
         osg::Vec3f movement = advanceAnimationStates(duration);
         updateEffects();
 
-        const float epsilon = 0.001f;
-        float yawOffset = 0;
-        if (mRootController)
-        {
-            bool enable = std::abs(mLegsYawRadians) > epsilon || std::abs(mBodyPitchRadians) > epsilon;
-            mRootController->setEnabled(enable);
-            if (enable)
-            {
-                osg::Quat legYaw = osg::Quat(mLegsYawRadians, osg::Vec3f(0, 0, 1));
-                mRootController->setRotate(legYaw * osg::Quat(mBodyPitchRadians, osg::Vec3f(1, 0, 0)));
-                yawOffset = mLegsYawRadians;
-                // When yawing the root, also update the accumulated movement.
-                movement = legYaw * movement;
-            }
-        }
-        if (mSpineController)
-        {
-            float yaw = mUpperBodyYawRadians - yawOffset;
-            bool enable = std::abs(yaw) > epsilon;
-            mSpineController->setEnabled(enable);
-            if (enable)
-            {
-                mSpineController->setRotate(osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
-                yawOffset = mUpperBodyYawRadians;
-            }
-        }
-        if (mHeadController)
-        {
-            float yaw = mHeadYawRadians - yawOffset;
-            bool enable = (std::abs(mHeadPitchRadians) > epsilon || std::abs(yaw) > epsilon);
-            mHeadController->setEnabled(enable);
-            if (enable)
-                mHeadController->setRotate(
-                    osg::Quat(mHeadPitchRadians, osg::Vec3f(1, 0, 0)) * osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
-        }
+        updateRotationControllers();
+        if (mRootController && (std::abs(mLegsYawRadians) > .001f || std::abs(mBodyPitchRadians) > .001f))
+            movement = osg::Quat(mLegsYawRadians, osg::Vec3f(0, 0, 1)) * movement;
 
         return movement;
     }
@@ -3431,11 +3465,50 @@ namespace MWRender
         }
     }
 
+    void Animation::updateRotationControllers()
+    {
+        const float epsilon = 0.001f;
+        float yawOffset = 0;
+        if (mRootController)
+        {
+            bool enable = std::abs(mLegsYawRadians) > epsilon || std::abs(mBodyPitchRadians) > epsilon;
+            mRootController->setEnabled(enable);
+            if (enable)
+            {
+                osg::Quat legYaw = osg::Quat(mLegsYawRadians, osg::Vec3f(0, 0, 1));
+                mRootController->setRotate(legYaw * osg::Quat(mBodyPitchRadians, osg::Vec3f(1, 0, 0)));
+                yawOffset = mLegsYawRadians;
+            }
+        }
+        if (mSpineController)
+        {
+            float yaw = mUpperBodyYawRadians - yawOffset;
+            bool enable = std::abs(yaw) > epsilon;
+            mSpineController->setEnabled(enable);
+            if (enable)
+            {
+                mSpineController->setRotate(osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
+                yawOffset = mUpperBodyYawRadians;
+            }
+        }
+        if (mHeadController)
+        {
+            float yaw = mHeadYawRadians - yawOffset;
+            bool enable = (std::abs(mHeadPitchRadians) > epsilon || std::abs(yaw) > epsilon);
+            mHeadController->setEnabled(enable);
+            if (enable)
+                mHeadController->setRotate(
+                    osg::Quat(mHeadPitchRadians, osg::Vec3f(1, 0, 0)) * osg::Quat(yaw, osg::Vec3f(0, 0, 1)));
+        }
+    }
+
     void Animation::addControllers()
     {
         mHeadController = addRotateController("bip01 head");
         mSpineController = addRotateController("bip01 spine1");
         mRootController = addRotateController("bip01");
+        if (!mPtr.isEmpty() && mPtr != MWBase::Environment::get().getWorld()->getPlayerPtr() && mPtr.getClass().isNpc())
+            updateRotationControllers();
     }
 
     osg::ref_ptr<RotateController> Animation::addRotateController(std::string_view bone)
@@ -3461,7 +3534,14 @@ namespace MWRender
         // Without KeyframeController the orientation will not be reseted each frame, so
         // RotateController shouldn't be used for such nodes.
         if (!foundKeyframeCtrl)
-            return nullptr;
+        {
+            auto* nif = dynamic_cast<NifOsg::MatrixTransform*>(node);
+            if (bone != "bip01" || !nif || !usesNpcCombatPoseHistory())
+                return nullptr;
+            osg::ref_ptr<UnkeyedNpcRoot> reset = new UnkeyedNpcRoot;
+            node->addUpdateCallback(reset);
+            mActiveControllers.emplace_back(node, reset);
+        }
 
         osg::ref_ptr<RotateController> controller(new RotateController(mObjectRoot.get()));
         node->addUpdateCallback(controller);

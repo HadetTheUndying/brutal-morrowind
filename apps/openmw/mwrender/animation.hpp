@@ -293,6 +293,8 @@ namespace MWRender
         float mBodyPitchRadians;
 
         osg::ref_ptr<RotateController> addRotateController(std::string_view bone);
+        void updateRotationControllers();
+        bool usesNpcCombatPoseHistory() const;
 
         bool mHasMagicEffects;
 
@@ -637,6 +639,7 @@ namespace MWRender
         virtual void setLegsYawRadians(float v) { mLegsYawRadians = v; }
         virtual float getUpperBodyYawRadians() const { return mUpperBodyYawRadians; }
         virtual float getLegsYawRadians() const { return mLegsYawRadians; }
+        bool hasRootRotationControllerForAudit() const { return mRootController.valid(); }
         virtual void setBodyPitchRadians(float v) { mBodyPitchRadians = v; }
         virtual float getBodyPitchRadians() const { return mBodyPitchRadians; }
 

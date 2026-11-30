@@ -858,6 +858,15 @@ namespace MWMechanics
         return groupName;
     }
 
+    bool CharacterController::usesBrutalNpcMeleeMovement() const
+    {
+        const auto& cls = mPtr.getClass();
+        return mPtr != getPlayer() && cls.isNpc() && Settings::game().mBrutalEnabled
+            && Settings::game().mDarkMessiahNpcCombat && cls.getCreatureStats(mPtr).getAiSequence().isInCombat()
+            && isRealWeapon(mWeaponType)
+            && getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee;
+    }
+
     void CharacterController::refreshMovementAnims(CharacterState movement, bool force)
     {
         if (mPtr.getClass().isNpc() && mPtr != getPlayer()
@@ -952,9 +961,24 @@ namespace MWMechanics
             }
         }
 
-        // If we're playing the same animation, start it from the point it ended
+        // The imported combat walks share a left/right foot cycle and contain
+        // only the loop. Stock movement groups also have intros and different
+        // support-foot phases, so their completion cannot be copied this way.
+        const auto combatWalk = [&](const std::string& group) {
+            if (group != "walkforward1h" && group != "walkback1h"
+                && group != "walkleft1h" && group != "walkright1h")
+                return false;
+            const float start = mAnimation->getTextKeyTime(group + ": start");
+            const float loopStart = mAnimation->getTextKeyTime(group + ": loop start");
+            const float loopStop = mAnimation->getTextKeyTime(group + ": loop stop");
+            const float stop = mAnimation->getTextKeyTime(group + ": stop");
+            return std::abs(start) < .0001f && std::abs(loopStart) < .0001f
+                && loopStop > loopStart && std::abs(loopStop - stop) < .0001f;
+        };
+        const bool carryStep = usesBrutalNpcMeleeMovement()
+            && combatWalk(mCurrentMovement) && combatWalk(movementAnimName);
         float startpoint = 0.f;
-        if (!mCurrentMovement.empty() && movementAnimName == mCurrentMovement)
+        if (!mCurrentMovement.empty() && (movementAnimName == mCurrentMovement || carryStep))
             mAnimation->getInfo(mCurrentMovement, &startpoint);
 
         mMovementAnimationHasMovement = true;
@@ -3742,6 +3766,8 @@ namespace MWMechanics
         const MWWorld::Class& cls = mPtr.getClass();
         osg::Vec3f movement(0.f, 0.f, 0.f);
         float speed = 0.f;
+        float stationaryDmPoseYaw = 0.f;
+        float strafingDmPoseYaw = 0.f;
 
         updateMagicEffects();
         // Paralysis can skip weapon updates, and teleport's flag is cleared
@@ -3948,16 +3974,44 @@ namespace MWMechanics
             bool canMove = cls.getMaxSpeed(mPtr) > 0;
             // A melee fighter may approach a free flank while still facing its
             // target. Turn the walking legs with that diagonal movement too.
-            const bool dmNpcMeleeMovement = !isPlayer && cls.isNpc() && Settings::game().mBrutalEnabled
-                && Settings::game().mDarkMessiahNpcCombat && stats.getAiSequence().isInCombat()
-                && isRealWeapon(mWeaponType)
-                && getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee;
+            const bool dmNpcMeleeMovement = usesBrutalNpcMeleeMovement() && !inwater && !flying;
             const bool turnToMovementDirection = Settings::game().mTurnToMovementDirection || dmNpcMeleeMovement;
+            if (!dmNpcMeleeMovement)
+                mBrutalNpcMovementStopAge = 0.f;
             const bool isBiped = mPtr.getClass().isBipedal(mPtr);
             if (!isBiped || !turnToMovementDirection || isFirstPersonPlayer)
             {
                 movementSettings.mIsStrafing = std::abs(vec.x()) > std::abs(vec.y()) * 2;
                 stats.setSideMovementAngle(0);
+            }
+            else if (dmNpcMeleeMovement)
+            {
+                // Flanking changes the pose, not the AI's requested speed or
+                // actor turn. Keep the stance through brief navigation stops.
+                if (canMove)
+                {
+                    float targetYaw = stats.getSideMovementAngle();
+                    if (vec.x() != 0.f || vec.y() != 0.f)
+                    {
+                        mBrutalNpcMovementStopAge = 0.f;
+                        const float movementAngle
+                            = vec.y() >= 0 ? std::atan2(-vec.x(), vec.y()) : std::atan2(vec.x(), -vec.y());
+                        const float strafeThreshold
+                            = osg::DegreesToRadians(movementSettings.mIsStrafing ? 50.f : 70.f);
+                        movementSettings.mIsStrafing = std::abs(movementAngle) > strafeThreshold;
+                        targetYaw = movementSettings.mIsStrafing ? 0.f : movementAngle;
+                    }
+                    else
+                    {
+                        mBrutalNpcMovementStopAge = std::min(.15f, mBrutalNpcMovementStopAge + duration);
+                        if (mBrutalNpcMovementStopAge >= .15f)
+                            targetYaw = 0.f;
+                    }
+                    const float delta = targetYaw - stats.getSideMovementAngle();
+                    const float maxDelta = osg::PIf * duration * (2.5f - std::cos(delta));
+                    stats.setSideMovementAngle(
+                        stats.getSideMovementAngle() + std::clamp(delta, -maxDelta, maxDelta));
+                }
             }
             else if (canMove)
             {
@@ -3983,6 +4037,10 @@ namespace MWMechanics
             }
 
             mAnimation->setLegsYawRadians(stats.getSideMovementAngle());
+            if (dmNpcMeleeMovement && vec.x() == 0.f && vec.y() == 0.f)
+                stationaryDmPoseYaw = stats.getSideMovementAngle();
+            else if (dmNpcMeleeMovement && movementSettings.mIsStrafing)
+                strafingDmPoseYaw = stats.getSideMovementAngle();
             if (stats.getDrawState() == MWMechanics::DrawState::Nothing || inwater)
                 mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() / 2);
             else
@@ -4204,7 +4262,7 @@ namespace MWMechanics
 
                 vec.z() = 0.0f;
 
-                if (movementSettings.mIsStrafing)
+                if (movementSettings.mIsStrafing && (vec.x() != 0.f || vec.y() != 0.f))
                 {
                     if (vec.x() > 0.0f)
                         movestate = (inwater ? (isrunning ? CharState_SwimRunRight : CharState_SwimWalkRight)
@@ -4382,6 +4440,10 @@ namespace MWMechanics
         const float rushFrom = mBrutalCombo == BrutalCombo::Rush ? mAnimation->getCurrentTime("brutal_rush") : -1.f;
         osg::Vec3f movementFromAnimation
             = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
+        // The retained flanking pose must not rotate a stationary attack's
+        // authored root travel away from the actor's actual facing.
+        if (stationaryDmPoseYaw != 0.f)
+            movementFromAnimation = osg::Quat(-stationaryDmPoseYaw, osg::Vec3f(0, 0, 1)) * movementFromAnimation;
         if (!mSkipAnim && duration > 0.f && rushFrom >= 0.f)
             updateBrutalRushMotion(rushFrom, mAnimation->getCurrentTime("brutal_rush"));
 
@@ -4403,7 +4465,9 @@ namespace MWMechanics
                     // playing cycle instead.
                     if (speed > 0.f)
                     {
-                        float animMovementAngle = getAnimationMovementDirection();
+                        // Side clips retain their authored +/-90-degree axis
+                        // while the flanking pose yaw finishes blending out.
+                        float animMovementAngle = getAnimationMovementDirection() + strafingDmPoseYaw;
                         float targetMovementAngle = std::atan2(-movement.x(), movement.y());
                         float diff = targetMovementAngle - animMovementAngle;
                         movementFromAnimation = osg::Quat(diff, osg::Vec3f(0, 0, 1)) * movementFromAnimation;

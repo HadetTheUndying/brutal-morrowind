@@ -469,10 +469,12 @@ namespace MWMechanics
             const bool tacticalMove = actorStats.mBrutalNpcGuardRequested || (brutalMelee && storage.mCombatMove);
             if (tacticalMove)
                 storage.mDmPursuing = false;
-            if (storage.mDmPursuing && storage.mDmTargetWithdrawing && storage.mLOS && !storage.mUseCustomDestination)
+            if (storage.mDmPursuing && (storage.mDmTargetWithdrawing || storage.mBrutalSpreadSide != 0.f)
+                && storage.mLOS && !storage.mUseCustomDestination)
             {
-                // Match the target's retreat once at the desired gap, including
-                // when a burdened NPC needs to run to maintain that speed.
+                // Ease into the desired gap while following or circling. A full
+                // forward step at the stopping boundary repeatedly interrupted
+                // the lateral stride with tiny forward/backward steps.
                 // Scale only the navigator's movement; never invent a shortcut.
                 const float gap = getDistanceToBounds(actor, target);
                 const float desiredSpeed

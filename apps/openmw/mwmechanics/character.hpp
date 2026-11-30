@@ -316,6 +316,7 @@ namespace MWMechanics
         float mTurnAnimationThreshold{
             0.f
         }; // how long to continue playing turning animation after actor stopped turning
+        float mBrutalNpcMovementStopAge{ 0.f };
 
         std::string mAttackType; // slash, chop or thrust
 
@@ -342,6 +343,7 @@ namespace MWMechanics
         bool collapseIntoRagdoll(bool swimming);
         void refreshJumpAnims(JumpingState jump, bool force = false);
         void refreshMovementAnims(CharacterState movement, bool force = false);
+        bool usesBrutalNpcMeleeMovement() const;
         void refreshIdleAnims(CharacterState idle, bool force = false);
 
         bool updateWeaponState();

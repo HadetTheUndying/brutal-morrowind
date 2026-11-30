@@ -234,9 +234,25 @@ speed, so fast lateral movement does not leave the NPC standing at the range
 edge. Guards, dodges and group spacing retain control of their tactical movement.
 Armed melee NPCs turn their walking legs toward diagonal travel while keeping
 their combat facing toward the target. Wider movement angles use the existing
-side-step animations. This prevents flanking from carrying a forward-facing
-walk sideways. It uses the existing animation controls and recipe 38 clips;
-player movement, ranged actors and walking outside combat retain their settings.
+side-step animations. Direction selection uses separate thresholds (70 degrees
+to enter a side step, 50 to leave it), and briefly retains leg orientation
+through navigation stops of up to 0.15 seconds. This pose adjustment does not
+change actor turning or apply the generic turning speed penalty. Navigation
+eases the radial approach while circling near attack range, reducing repeated
+full forward steps at its stopping boundary.
+
+The four imported one-handed combat walks retain their shared foot-cycle phase
+when switching directions. Stock movement clips, which have different phases
+and intro/outro ranges, retain their own starts. Stock fallback turns and idles
+join the imported pose history with a 0.2-second transition. Returning the lower
+body to an already playing stock weapon animation uses a 0.1-second visual
+transition without restarting the attack clock or delaying its arm strike.
+Root bones without a keyframe track reset before procedural rotation, and new
+rotation controllers immediately receive the current pose. This avoids stale
+root rotations and single-frame pose jumps between movement and attacks.
+
+These changes use the existing animation controls and recipe 38 clips; player
+movement, ranged actors and walking outside combat retain their settings.
 The pause between armed melee attacks counts down after animation recovery,
 including while pursuing a target outside attack range. The existing calm
 2–3.5-second and berserk 0–1-second pauses are retained.
