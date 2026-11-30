@@ -317,6 +317,7 @@ namespace MWMechanics
             0.f
         }; // how long to continue playing turning animation after actor stopped turning
         float mBrutalNpcMovementStopAge{ 0.f };
+        bool mBrutalNpcStrafePose{ false };
 
         std::string mAttackType; // slash, chop or thrust
 

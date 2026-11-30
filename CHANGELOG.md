@@ -3,6 +3,9 @@ Brutal Morrowind Unreleased
 
     These engine and script fixes reuse Dark Messiah import recipe 38. Existing imports from 0.3.2 and 0.3.3 can be reused without another import.
 
+    Stability: Loading a save during a rush, backstab or ground finisher no longer rebuilds animation layers from the cleared player data.
+    NPC animation: Separate visual side-step hysteresis from physical movement speed, recognize a full stop with smooth movement, and return unkeyed roots to the skeleton's bind orientation. Match actual source foot contacts before carrying a walk phase. Preserve the displayed bone matrices when handing a body to ragdoll physics.
+    First person: Apply arm-only garment fitting to COLLADA rigs as well as NIF, and remove indexed surfaces without arm weights even when the remaining weights already need no normalization. Keep cached world geometry unchanged.
     Animation and AI: Keep armed melee NPC flanking steps continuous. Separate leg posing from actor turning and movement speed, ease the radial approach near attack range, and preserve the foot cycle between compatible imported walks. Blend stock turns back into combat poses and reset unkeyed root bones, preventing rapid microsteps and pose jumps. Reuse import recipe 38.
     Animation: Align an armed melee NPC's walking legs with diagonal movement during Dark Messiah combat. Flanking no longer redirects a forward-facing walk sideways without turning the legs. Use the existing side steps for wider angles; reuse import recipe 38.
     AI: Run to close the remaining melee gap against a retreating target when walking cannot do so promptly. Match the target's retreat speed after closing, and stop navigation relative to weapon reach instead of pursuing to body contact.

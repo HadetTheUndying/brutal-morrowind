@@ -240,16 +240,26 @@ through navigation stops of up to 0.15 seconds. This pose adjustment does not
 change actor turning or apply the generic turning speed penalty. Navigation
 eases the radial approach while circling near attack range, reducing repeated
 full forward steps at its stopping boundary.
+The visual side-step state is separate from the native side-speed rule, so the
+same effective command has the same requested speed regardless of the preceding
+clip. A zero speed factor counts as a stop even when smooth movement retains a
+nominal forward direction. The short pose hold and stationary attack's root-motion
+correction therefore apply with either movement-smoothing setting.
 
 The four imported one-handed combat walks retain their shared foot-cycle phase
-when switching directions. Stock movement clips, which have different phases
-and intro/outro ranges, retain their own starts. Stock fallback turns and idles
+when switching directions. Compatibility uses the actual playing and next selected
+sources, their full-loop bounds and normalized left/right foot contacts. Unknown
+replacement clips, mismatched contacts and healthy/wounded family changes start
+normally. Contact metadata is computed on source loading. Stock movement clips,
+which have different phases and intro/outro ranges, retain their own starts. Stock fallback turns and idles
 join the imported pose history with a 0.2-second transition. Returning the lower
 body to an already playing stock weapon animation uses a 0.1-second visual
 transition without restarting the attack clock or delaying its arm strike.
-Root bones without a keyframe track reset before procedural rotation, and new
-rotation controllers immediately receive the current pose. This avoids stale
-root rotations and single-frame pose jumps between movement and attacks.
+Root bones without a keyframe track return to the skeleton's immutable bind
+orientation over 0.1 seconds before procedural rotation; they do not inherit the
+last animated tilt. New rotation controllers immediately receive the current
+pose. Ragdoll entry removes callbacks while preserving the displayed matrices,
+so its bone and limb-surface snapshots refer to the same pose.
 
 These changes use the existing animation controls and recipe 38 clips; player
 movement, ranged actors and walking outside combat retain their settings.
@@ -339,6 +349,11 @@ No import regeneration is required. Rush friction is transient and is cleared
 on interruption, death, controller teardown and save loading. Teardown releases
 combo and finisher flags only while the actor's runtime data still exists;
 loading a save must not recreate actor data that world cleanup already cleared.
+If actor data is already cleared, detaching a controller drops its listener and
+animation pointer before cancelling local special-action state. It does not
+disable clips or rebuild animation layers during that teardown. Normal live
+actors still use the ordinary cancellation path. Repeated detachment returns
+before touching an actor whose cell may already have been destroyed.
 
 Implementation: [combo state and events](../apps/openmw/mwmechanics/character.cpp)
 and [movement integration](../apps/openmw/mwphysics/movementsolver.cpp).
@@ -396,6 +411,10 @@ bones, preventing mixed torso weights from stretching a sleeve. Fitting detaches
 only the instance's topology and weights; the cached model, NPCs, shadows and
 normal world geometry retain their original data. Held weapons and shields are
 excluded from this garment fitting.
+The same ownership policy handles NIF skins and COLLADA rig holders, including
+their dynamic skinning copies. Indexed vertices without retained bone weights
+cannot pass the unchanged-weights fast path. Unused vertices keep their original
+bind data; shared source rigs and ordinary world instances are not modified.
 
 The secondary visible body also enables an eye-space clipping plane at 20 units,
 scaled with the actor transform. The guard fades out smoothly when looking down
@@ -414,6 +433,17 @@ Dark Elf, Khajiit and Argonian bodies, a female-body control and FOV 69/90/110.
 First-person block and dual-dagger-clinch regressions preserved weapon contact.
 Ten native component checks cover the retained sleeve's actual skin pose and
 isolation from the shared world model. Existing Morrowind mode remains a control.
+
+The subsequent review regressions reproduce save loading during active sword
+and spear rushes, backstab execution and a ground finisher. Targeted native NPC
+checks cover equal movement commands reached from different directions, smooth
+stops, stationary spear travel and unkeyed root recovery with round/tower shields.
+Average physical movement is compared over complete foot cycles; short samples
+can differ because the clips retain their authored stride rhythm. Additional
+component checks exercise equivalent NIF/COLLADA sleeves, sparse weights, source
+isolation, full bone/surface preservation during ragdoll freeze, and replacement
+walk sources with incompatible foot contacts. These are targeted checks, not a
+performance profile or certification of arbitrary replacement meshes.
 
 The follow-up Gemini review fixes passed 33 first-person gameplay runs
 (2,031 checks) and 645 production-helper scenarios on the final Linux build.

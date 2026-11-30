@@ -403,6 +403,21 @@ namespace SceneUtil
                 if (vertex < retainedVertices.size())
                     retainedVertices[vertex] = true;
         }
+        // Empty influence lists are omitted by setInfluences. Even unchanged arm
+        // weights do not mean that every indexed vertex belongs to an arm.
+        for (unsigned int set = 0; !changed && set < mSourceGeometry->getNumPrimitiveSets(); ++set)
+        {
+            const auto* primitives = mSourceGeometry->getPrimitiveSet(set);
+            for (unsigned int i = 0; i < primitives->getNumIndices(); ++i)
+            {
+                const auto vertex = primitives->index(i);
+                if (vertex >= retainedVertices.size() || !retainedVertices[vertex])
+                {
+                    changed = true;
+                    break;
+                }
+            }
+        }
         if (!changed)
             return;
 

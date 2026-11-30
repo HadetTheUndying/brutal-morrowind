@@ -295,6 +295,8 @@ namespace MWRender
         osg::ref_ptr<RotateController> addRotateController(std::string_view bone);
         void updateRotationControllers();
         bool usesNpcCombatPoseHistory() const;
+        std::optional<Nif::Matrix3> mNpcRootBindRotation;
+        osg::ref_ptr<osg::Callback> mUnkeyedNpcRoot;
 
         bool mHasMagicEffects;
 
@@ -339,7 +341,7 @@ namespace MWRender
          * the marker is not found, or if the markers are the same, it returns
          * false.
          */
-        bool reset(AnimState& state, const SceneUtil::TextKeyMap& keys, std::string_view groupname,
+        static bool reset(AnimState& state, const SceneUtil::TextKeyMap& keys, std::string_view groupname,
             std::string_view start, std::string_view stop, float startpoint, bool loopfallback);
 
         void handleTextKey(AnimState& state, std::string_view groupname, SceneUtil::TextKeyMap::ConstIterator key,
@@ -490,6 +492,9 @@ namespace MWRender
 
         /// Returns true if no important animations are currently playing on the upper body.
         bool upperBodyReady() const;
+
+        /// Compare the playing walk with the source that will own the next one.
+        bool canCarryNpcWalkPhase(std::string_view from, std::string_view to) const;
 
         /** Gets info about the given animation group.
          * \param groupname Animation group to check.

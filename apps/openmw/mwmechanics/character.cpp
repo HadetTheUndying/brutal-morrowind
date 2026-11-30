@@ -961,24 +961,15 @@ namespace MWMechanics
             }
         }
 
-        // The imported combat walks share a left/right foot cycle and contain
-        // only the loop. Stock movement groups also have intros and different
-        // support-foot phases, so their completion cannot be copied this way.
-        const auto combatWalk = [&](const std::string& group) {
-            if (group != "walkforward1h" && group != "walkback1h"
-                && group != "walkleft1h" && group != "walkright1h")
-                return false;
-            const float start = mAnimation->getTextKeyTime(group + ": start");
-            const float loopStart = mAnimation->getTextKeyTime(group + ": loop start");
-            const float loopStop = mAnimation->getTextKeyTime(group + ": loop stop");
-            const float stop = mAnimation->getTextKeyTime(group + ": stop");
-            return std::abs(start) < .0001f && std::abs(loopStart) < .0001f
-                && loopStop > loopStart && std::abs(loopStop - stop) < .0001f;
-        };
-        const bool carryStep = usesBrutalNpcMeleeMovement()
-            && combatWalk(mCurrentMovement) && combatWalk(movementAnimName);
+        // Compare the actual playing and next selected sources, including
+        // their support-foot contacts. Unknown replacement clips start normally.
+        const bool npcWalk = usesBrutalNpcMeleeMovement()
+            && (movementAnimName == "walkforward1h" || movementAnimName == "walkback1h"
+                || movementAnimName == "walkleft1h" || movementAnimName == "walkright1h");
+        const bool carryStep = npcWalk
+            && mAnimation->canCarryNpcWalkPhase(mCurrentMovement, movementAnimName);
         float startpoint = 0.f;
-        if (!mCurrentMovement.empty() && (movementAnimName == mCurrentMovement || carryStep))
+        if (!mCurrentMovement.empty() && ((!npcWalk && movementAnimName == mCurrentMovement) || carryStep))
             mAnimation->getInfo(mCurrentMovement, &startpoint);
 
         mMovementAnimationHasMovement = true;
@@ -1346,6 +1337,18 @@ namespace MWMechanics
 
     void CharacterController::detachAnimation()
     {
+        // invalidate() already detaches actors before their cell is destroyed.
+        // A later destructor must not dereference that actor's old Ptr again.
+        if (!mAnimation)
+            return;
+        // World cleanup can replace the player's RefData before mechanics
+        // destroys this controller. Cancelling a clip would rebuild its layers
+        // and lazily recreate those cleared actor data. Only detach in that case.
+        if (mPtr == getPlayer() && !mPtr.getRefData().getCustomData())
+        {
+            mAnimation->setTextKeyListener(nullptr);
+            mAnimation = nullptr;
+        }
         cancelBackstab(false);
         cancelGroundFinisher();
         cancelBrutalCombo();
@@ -3975,9 +3978,13 @@ namespace MWMechanics
             // A melee fighter may approach a free flank while still facing its
             // target. Turn the walking legs with that diagonal movement too.
             const bool dmNpcMeleeMovement = usesBrutalNpcMeleeMovement() && !inwater && !flying;
+            const bool dmMoving = movementSettings.mSpeedFactor > 0.f && (vec.x() != 0.f || vec.y() != 0.f);
             const bool turnToMovementDirection = Settings::game().mTurnToMovementDirection || dmNpcMeleeMovement;
             if (!dmNpcMeleeMovement)
+            {
                 mBrutalNpcMovementStopAge = 0.f;
+                mBrutalNpcStrafePose = false;
+            }
             const bool isBiped = mPtr.getClass().isBipedal(mPtr);
             if (!isBiped || !turnToMovementDirection || isFirstPersonPlayer)
             {
@@ -3986,20 +3993,22 @@ namespace MWMechanics
             }
             else if (dmNpcMeleeMovement)
             {
+                // The physical side-speed rule must not inherit visual hysteresis.
+                movementSettings.mIsStrafing = std::abs(vec.x()) > std::abs(vec.y()) * 2;
                 // Flanking changes the pose, not the AI's requested speed or
                 // actor turn. Keep the stance through brief navigation stops.
                 if (canMove)
                 {
                     float targetYaw = stats.getSideMovementAngle();
-                    if (vec.x() != 0.f || vec.y() != 0.f)
+                    if (dmMoving)
                     {
                         mBrutalNpcMovementStopAge = 0.f;
                         const float movementAngle
                             = vec.y() >= 0 ? std::atan2(-vec.x(), vec.y()) : std::atan2(vec.x(), -vec.y());
                         const float strafeThreshold
-                            = osg::DegreesToRadians(movementSettings.mIsStrafing ? 50.f : 70.f);
-                        movementSettings.mIsStrafing = std::abs(movementAngle) > strafeThreshold;
-                        targetYaw = movementSettings.mIsStrafing ? 0.f : movementAngle;
+                            = osg::DegreesToRadians(mBrutalNpcStrafePose ? 50.f : 70.f);
+                        mBrutalNpcStrafePose = std::abs(movementAngle) > strafeThreshold;
+                        targetYaw = mBrutalNpcStrafePose ? 0.f : movementAngle;
                     }
                     else
                     {
@@ -4037,9 +4046,10 @@ namespace MWMechanics
             }
 
             mAnimation->setLegsYawRadians(stats.getSideMovementAngle());
-            if (dmNpcMeleeMovement && vec.x() == 0.f && vec.y() == 0.f)
+            const bool strafePose = dmNpcMeleeMovement ? mBrutalNpcStrafePose : movementSettings.mIsStrafing;
+            if (dmNpcMeleeMovement && !dmMoving)
                 stationaryDmPoseYaw = stats.getSideMovementAngle();
-            else if (dmNpcMeleeMovement && movementSettings.mIsStrafing)
+            else if (dmNpcMeleeMovement && strafePose)
                 strafingDmPoseYaw = stats.getSideMovementAngle();
             if (stats.getDrawState() == MWMechanics::DrawState::Nothing || inwater)
                 mAnimation->setUpperBodyYawRadians(stats.getSideMovementAngle() / 2);
@@ -4262,7 +4272,7 @@ namespace MWMechanics
 
                 vec.z() = 0.0f;
 
-                if (movementSettings.mIsStrafing && (vec.x() != 0.f || vec.y() != 0.f))
+                if (strafePose && (vec.x() != 0.f || vec.y() != 0.f))
                 {
                     if (vec.x() > 0.0f)
                         movestate = (inwater ? (isrunning ? CharState_SwimRunRight : CharState_SwimWalkRight)

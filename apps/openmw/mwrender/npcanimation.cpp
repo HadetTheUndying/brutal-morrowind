@@ -58,6 +58,7 @@
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/skeleton.hpp>
+#include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
 
@@ -4240,8 +4241,11 @@ namespace MWRender
             {
                 if (auto* rig = dynamic_cast<SceneUtil::RigGeometry*>(&drawable))
                     mRigs.push_back(rig);
+                else if (auto* holder = dynamic_cast<SceneUtil::RigGeometryHolder*>(&drawable))
+                    mRigHolders.push_back(holder);
             }
             std::vector<SceneUtil::RigGeometry*> mRigs;
+            std::vector<SceneUtil::RigGeometryHolder*> mRigHolders;
         };
     }
 
@@ -4413,8 +4417,7 @@ namespace MWRender
                 // The separate body owns it; keep only arm-owned surfaces here.
                 RobeRigVisitor visitor;
                 mObjectParts[type]->getNode()->accept(visitor);
-                for (auto* rig : visitor.mRigs)
-                {
+                const auto retainArms = [](auto* rig) {
                     std::vector<std::string> arms{ "Bip01 L Clavicle", "Bip01 R Clavicle",
                         "Bip01 L UpperArm", "Bip01 R UpperArm", "Bip01 L Forearm", "Bip01 R Forearm",
                         "Bip01 L Hand", "Bip01 R Hand" };
@@ -4423,7 +4426,11 @@ namespace MWRender
                             || Misc::StringUtils::lowerCase(bone).starts_with("bip01 r finger"))
                             arms.push_back(bone);
                     rig->retainTrianglesOfBones(arms);
-                }
+                };
+                for (auto* rig : visitor.mRigs)
+                    retainArms(rig);
+                for (auto* rig : visitor.mRigHolders)
+                    retainArms(rig);
             }
             if (group == MWWorld::InventoryStore::Slot_Robe && mPtr == MWMechanics::getPlayer()
                 && !mShadowOnly && (mBodyAwareness || (mViewMode == VM_FirstPerson && !useFullBodyFirstPerson())))

@@ -448,12 +448,28 @@ namespace
 
     class UnkeyedNpcRoot : public SceneUtil::NodeCallback<UnkeyedNpcRoot, NifOsg::MatrixTransform*>
     {
+        Nif::Matrix3 mBind;
+        osg::Quat mFrom;
+        std::optional<double> mStart;
     public:
+        UnkeyedNpcRoot(const Nif::Matrix3& bind, const Nif::Matrix3& from)
+            : mBind(bind), mFrom(from.toOsgMatrix().getRotate()) {}
         void operator()(NifOsg::MatrixTransform* node, osg::NodeVisitor* visitor)
         {
-            // A clip without a root track still needs an unposed base each
-            // frame before the procedural leg rotation is applied.
-            node->setRotation(node->mRotationScale);
+            // mRotationScale is animated, not the skeleton's bind orientation.
+            // Return to the immutable bind pose before applying procedural yaw.
+            const double now = visitor->getFrameStamp()->getSimulationTime();
+            if (!mStart)
+                mStart = now;
+            const float weight = std::clamp(static_cast<float>((now - *mStart) / .1), 0.f, 1.f);
+            if (weight < 1.f)
+            {
+                osg::Quat rotation;
+                rotation.slerp(weight, mFrom, mBind.toOsgMatrix().getRotate());
+                node->setRotation(rotation);
+            }
+            else
+                node->setRotation(mBind);
             traverse(node, visitor);
         }
     };
@@ -1091,6 +1107,8 @@ namespace MWRender
         bool mNpcCombatWalk = false;
         // Dark Messiah's wounded NPC set: the same group names, used only while the actor is wounded.
         bool mBrutalWounded = false;
+        // Full-loop foot contacts, computed once from this source's own keys.
+        std::map<std::string, std::array<float, 2>, std::less<>> mCombatWalkPhases;
         std::map<std::weak_ptr<float>, float, std::owner_less<std::weak_ptr<float>>> mDaggerClockStarts;
     };
 
@@ -1381,6 +1399,39 @@ namespace MWRender
         const auto filename = std::string_view(kfname).substr(kfname.find_last_of('/') + 1);
         animsrc->mNpcCombatWalk = importedNpc && filename.starts_with("walk");
         animsrc->mBrutalWounded = kfname.starts_with("animations/brutal_npc_wounded/");
+        if (animsrc->mNpcCombatWalk)
+        {
+            for (std::string_view group : { "walkforward1h", "walkback1h", "walkleft1h", "walkright1h" })
+            {
+                std::array<float, 4> bounds{ -1.f, -1.f, -1.f, -1.f };
+                std::array<float, 2> contacts{ -1.f, -1.f };
+                bool duplicate = false;
+                const auto assign = [&](float& field, float time) {
+                    duplicate |= field >= 0.f;
+                    field = time;
+                };
+                for (const auto& [time, key] : animsrc->getTextKeys())
+                {
+                    if (equalsParts(key, group, ": start")) assign(bounds[0], time);
+                    else if (equalsParts(key, group, ": loop start")) assign(bounds[1], time);
+                    else if (equalsParts(key, group, ": loop stop")) assign(bounds[2], time);
+                    else if (equalsParts(key, group, ": stop")) assign(bounds[3], time);
+                }
+                if (duplicate || std::abs(bounds[0]) > .0001f || std::abs(bounds[1]) > .0001f
+                    || bounds[2] <= 0.f || std::abs(bounds[2] - bounds[3]) > .0001f)
+                    continue;
+                for (const auto& [time, key] : animsrc->getTextKeys())
+                {
+                    if (time < bounds[0] || time >= bounds[3])
+                        continue;
+                    if (key == "soundgen: left") assign(contacts[0], time / bounds[3]);
+                    else if (key == "soundgen: right") assign(contacts[1], time / bounds[3]);
+                }
+                if (!duplicate && contacts[0] >= 0.f && contacts[1] >= 0.f
+                    && std::abs(contacts[0] - contacts[1]) > .01f)
+                    animsrc->mCombatWalkPhases.emplace(group, contacts);
+            }
+        }
         // Weapon families opt only their first-person arm tracks into local
         // source fade rules. Never turn on global smoothing for their camera,
         // root, classic animations or other actors.
@@ -1595,6 +1646,42 @@ namespace MWRender
         }
 
         return -1.f;
+    }
+
+    bool Animation::canCarryNpcWalkPhase(std::string_view from, std::string_view to) const
+    {
+        if (to != "walkforward1h" && to != "walkback1h" && to != "walkleft1h" && to != "walkright1h")
+            return false;
+        const auto playing = mStates.find(from);
+        if (playing == mStates.end())
+            return false;
+        const auto& oldSource = *playing->second.mSource;
+        const auto oldCycle = oldSource.mCombatWalkPhases.find(from);
+        if (oldCycle == oldSource.mCombatWalkPhases.end())
+            return false;
+        const auto compatible = [&](const AnimSource& next) {
+            const auto nextCycle = next.mCombatWalkPhases.find(to);
+            return oldSource.mBrutalWounded == next.mBrutalWounded
+                && nextCycle != next.mCombatWalkPhases.end()
+                && std::abs(oldCycle->second[0] - nextCycle->second[0]) < .001f
+                && std::abs(oldCycle->second[1] - nextCycle->second[1]) < .001f;
+        };
+        // The caller removes the outgoing movement before play(). A same-name
+        // forced refresh can therefore select a different source/family.
+        if (const auto existing = mStates.find(to); from != to && existing != mStates.end())
+            return compatible(*existing->second.mSource);
+        // Use the old playing source, even if its healthy/wounded family has
+        // just become unavailable, and select the next exactly as play() does.
+        for (auto it = mAnimSources.rbegin(); it != mAnimSources.rend(); ++it)
+        {
+            if (!sourceInUse(**it) || !(*it)->getTextKeys().hasGroupStart(to))
+                continue;
+            AnimState candidate;
+            if (!reset(candidate, (*it)->getTextKeys(), to, "start", "stop", 0.f, true))
+                continue;
+            return compatible(**it);
+        }
+        return false;
     }
 
     void Animation::handleTextKey(AnimState& state, std::string_view groupname,
@@ -2134,7 +2221,8 @@ namespace MWRender
         for (auto it = mActiveControllers.begin(); it != mActiveControllers.end(); ++it)
         {
             osg::Node* node = it->first;
-            if (!mPtr.isEmpty() && mPtr != MWBase::Environment::get().getWorld()->getPlayerPtr() && mPtr.getClass().isNpc()
+            if (!mRagdollPose && !mPtr.isEmpty()
+                && mPtr != MWBase::Environment::get().getWorld()->getPlayerPtr() && mPtr.getClass().isNpc()
                 && dynamic_cast<RotateController*>(it->second.get()))
                 if (auto* nif = dynamic_cast<NifOsg::MatrixTransform*>(node))
                     // Do not leave the last procedural rotation behind when
@@ -3104,6 +3192,8 @@ namespace MWRender
         // every node, so cached blends must not keep the detached rig alive.
         mAnimBlendControllers.clear();
         mBoneAnimBlendControllers.clear();
+        mNpcRootBindRotation.reset();
+        mUnkeyedNpcRoot = nullptr;
         mAccumRoot = nullptr;
         mAccumCtrl = nullptr;
 
@@ -3181,6 +3271,9 @@ namespace MWRender
         // osgAnimation formats with skeletons should have their nodemap be bone instances
         // FIXME: better way to detect osgAnimation here instead of relying on extension?
         mRequiresBoneMap = mSkeleton != nullptr && !Misc::StringUtils::ciEndsWith(model, ".nif");
+        if (const auto root = getNodeMap().find("bip01"); root != getNodeMap().end())
+            if (const auto* nif = dynamic_cast<const NifOsg::MatrixTransform*>(root->second.get()))
+                mNpcRootBindRotation = nif->mRotationScale;
 
         if (previousStateset)
             mObjectRoot->setStateSet(previousStateset);
@@ -3536,12 +3629,15 @@ namespace MWRender
         if (!foundKeyframeCtrl)
         {
             auto* nif = dynamic_cast<NifOsg::MatrixTransform*>(node);
-            if (bone != "bip01" || !nif || !usesNpcCombatPoseHistory())
+            if (bone != "bip01" || !nif || !mNpcRootBindRotation || !usesNpcCombatPoseHistory())
                 return nullptr;
-            osg::ref_ptr<UnkeyedNpcRoot> reset = new UnkeyedNpcRoot;
-            node->addUpdateCallback(reset);
-            mActiveControllers.emplace_back(node, reset);
+            if (!mUnkeyedNpcRoot)
+                mUnkeyedNpcRoot = new UnkeyedNpcRoot(*mNpcRootBindRotation, nif->mRotationScale);
+            node->addUpdateCallback(mUnkeyedNpcRoot);
+            mActiveControllers.emplace_back(node, mUnkeyedNpcRoot);
         }
+        else if (bone == "bip01")
+            mUnkeyedNpcRoot = nullptr;
 
         osg::ref_ptr<RotateController> controller(new RotateController(mObjectRoot.get()));
         node->addUpdateCallback(controller);
