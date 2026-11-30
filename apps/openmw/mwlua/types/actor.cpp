@@ -1254,6 +1254,10 @@ namespace MWLua
             result["guardBrokenUntil"] = stats.mBrutalGuardBrokenUntil;
             result["guardBreakingAttack"] = stats.mBrutalGuardBreakingAttack;
             result["guardBlocks"] = stats.mBrutalGuardBlocks;
+            result["blockedFastSeries"] = stats.mBrutalStamina.mBlockedFastSeries;
+            result["lastBlockedFastAt"] = stats.mBrutalStamina.mLastBlockedFastAt;
+            result["attackRecoveryUntil"] = stats.mBrutalStamina.mRecoveryUntil;
+            result["attackExhausted"] = stats.mBrutalStamina.mExhausted;
             result["pickupPhase"] = stats.mBrutalPickupPhase;
             result["pickupTarget"] = stats.mBrutalPickupTarget.serializeText();
             result["pickups"] = stats.mBrutalPickups;

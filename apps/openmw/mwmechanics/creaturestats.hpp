@@ -12,6 +12,7 @@
 #include "activespells.hpp"
 #include "aisequence.hpp"
 #include "aisetting.hpp"
+#include "brutalstamina.hpp"
 #include "drawstate.hpp"
 #include "magiceffects.hpp"
 #include "spells.hpp"
@@ -183,6 +184,7 @@ namespace MWMechanics
         double mBrutalGuardBrokenUntil = 0.0;
         bool mBrutalGuardBreakingAttack = false; // Latched when the NPC chooses its next attack.
         int mBrutalGuardBlocks = 0;
+        BrutalStamina::State mBrutalStamina;
         // ACT_GRAB_WEAPON, transient and observed by the audit: 0 none, 1 going to the item,
         // 2 crouching for it; the record of the item and the count of items taken.
         int mBrutalPickupPhase = 0;

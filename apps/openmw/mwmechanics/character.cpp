@@ -1790,6 +1790,7 @@ namespace MWMechanics
 
     void CharacterController::applyMeleeImpact(int attackType)
     {
+        mPtr.getClass().getCreatureStats(mPtr).mBrutalStamina.mGuardCostPaid = false;
         bool sweep = false;
         if (mPtr == getPlayer() && !mWeapon.isEmpty() && brutalDmFirstPerson() && Settings::game().mBrutalMeleeGeometry)
         {
@@ -5656,6 +5657,11 @@ namespace MWMechanics
             mBrutalFast = BrutalFast::None;
             return;
         }
+        if (isBrutalAttackExhausted())
+        {
+            mBrutalFastQueued = false;
+            resetBrutalFastContinuation();
+        }
         const bool button = getAttackingOrSpell();
         const bool pressed = button && !mBrutalFastButton;
         if (pressed && !mBrutalFastQueued)
@@ -6924,8 +6930,29 @@ namespace MWMechanics
             && (readyToPrepareAttack() || isUpperBodyRecovery());
     }
 
+    bool CharacterController::isBrutalMeleeAttackActive() const
+    {
+        return getWeaponType(mWeaponType)->mWeaponClass == ESM::WeaponType::Melee
+            && ((mUpperBodyState >= UpperBodyState::AttackWindUp && mUpperBodyState <= UpperBodyState::AttackEnd)
+                || mBrutalFast != BrutalFast::None || mBrutalCombo != BrutalCombo::None
+                || mGroundFinisher || mBackstab.mPhase == BrutalBackstabPhase::Executing);
+    }
+
+    bool CharacterController::isBrutalAttackExhausted() const
+    {
+        if (mPtr != getPlayer() || !Settings::game().mBrutalEnabled || !Settings::game().mBrutalStamina
+            || getWeaponType(mWeaponType)->mWeaponClass != ESM::WeaponType::Melee
+            || MWBase::Environment::get().getWorld()->getGodModeState())
+            return false;
+        const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+        return stats.mBrutalStamina.mExhausted
+            && stats.getFatigue().getCurrent() < std::max(0.f, stats.getFatigue().getBase()) * BrutalStamina::ExhaustionReserve;
+    }
+
     bool CharacterController::readyToStartAttack() const
     {
+        if (isBrutalAttackExhausted())
+            return false;
         if (mHitState != CharState_None && mHitState != CharState_Block)
             return false;
 
@@ -6940,7 +6967,7 @@ namespace MWMechanics
     bool CharacterController::getAttackingOrSpell() const
     {
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
-        return stats.getAttackingOrSpell() && !stats.mBrutalClinchActive
+        return stats.getAttackingOrSpell() && !isBrutalAttackExhausted() && !stats.mBrutalClinchActive
             && stats.mBrutalClinchOpponent.ptrOrEmpty().isEmpty() && !stats.mBrutalClinchReleaseUse;
     }
 

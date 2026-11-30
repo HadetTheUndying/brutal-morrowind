@@ -222,12 +222,14 @@ namespace MWMechanics
             return std::max(0.f, fatigue.getBase()) * fraction;
         }
 
-        float defenderBlockStaminaCost(const MWWorld::Ptr& blocker, float fraction)
+        float defenderBlockStaminaCost(const MWWorld::Ptr& blocker, float fraction, bool melee = true)
         {
             const auto& game = Settings::game();
-            const float multiplier = game.mBrutalEnabled && game.mBrutalStamina
-                ? 1.25f - .005f * std::clamp(blocker.getClass().getSkill(blocker, ESM::Skill::Block), 0.f, 100.f)
+            float multiplier = game.mBrutalEnabled && game.mBrutalStamina
+                ? BrutalStamina::blockSkillMultiplier(blocker.getClass().getSkill(blocker, ESM::Skill::Block))
                 : 1.f;
+            if (game.mBrutalEnabled && melee && blocker != getPlayer() && blocker.getClass().isNpc())
+                multiplier *= .85f;
             return blockStaminaCost(blocker.getClass().getCreatureStats(blocker).getFatigue(), fraction) * multiplier;
         }
 
@@ -243,7 +245,8 @@ namespace MWMechanics
         // maximum match the player's nine-unit stamina scale and do not favour a
         // particular race/level. Ordinary open hits and misses keep their old costs.
         void spendBrutalBlockStamina(
-            const MWWorld::Ptr& attacker, const MWWorld::Ptr& blocker, bool heavy, bool timedParry = false)
+            const MWWorld::Ptr& attacker, const MWWorld::Ptr& blocker, bool heavy, bool timedParry = false,
+            bool activeGuard = true)
         {
             ++blocker.getClass().getCreatureStats(blocker).mBrutalGuardBlocks;
             if (!Settings::game().mBrutalStamina)
@@ -256,8 +259,27 @@ namespace MWMechanics
                 fatigue.setCurrent(std::max(0.f, fatigue.getCurrent() - amount));
                 stats.setFatigue(fatigue);
             };
-            spend(attacker, blockStaminaCost(attacker.getClass().getCreatureStats(attacker).getFatigue(),
-                                heavy ? 3.f / 9.f : 2.f / 9.f));
+            auto& attackerStats = attacker.getClass().getCreatureStats(attacker);
+            auto& stamina = attackerStats.mBrutalStamina;
+            const bool player = attacker == getPlayer();
+            const bool progressive = player && Settings::game().mBrutalEnabled;
+            const bool godmode = player && MWBase::Environment::get().getWorld()->getGodModeState();
+            // A staff/spear sweep can meet several guards in one stroke. Its
+            // attacker pays once, while each contacted guard pays its own cost.
+            if (!progressive || !stamina.mGuardCostPaid)
+            {
+                float fraction = heavy ? 3.f / 9.f : 2.f / 9.f;
+                if (progressive && activeGuard && !heavy && !godmode)
+                    fraction = BrutalStamina::blockedFastFraction(stamina,
+                        MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
+                spend(attacker, blockStaminaCost(attackerStats.getFatigue(), fraction));
+                if (progressive)
+                {
+                    stamina.mGuardCostPaid = true;
+                    if (activeGuard && !godmode && attackerStats.getFatigue().getCurrent() <= 0.f)
+                        stamina.mExhausted = true;
+                }
+            }
             if (!timedParry)
             {
                 spend(blocker, defenderBlockStaminaCost(blocker, heavy ? heavyBlockStaminaFraction : 1.f / 9.f));
@@ -642,7 +664,7 @@ namespace MWMechanics
             }
             else
                 spendBrutalBlockStamina(attacker, blocker,
-                    attacker.getClass().getCreatureStats(attacker).mBrutalGuardBreakingAttack);
+                    attacker.getClass().getCreatureStats(attacker).mBrutalGuardBreakingAttack, false, activeBlock);
 
             if (activeBlock)
             {
@@ -810,7 +832,7 @@ namespace MWMechanics
             {
                 auto fatigue = stats.getFatigue();
                 fatigue.setCurrent(std::max(
-                    0.f, fatigue.getCurrent() - defenderBlockStaminaCost(blocker, projectileBlockStaminaFraction)));
+                    0.f, fatigue.getCurrent() - defenderBlockStaminaCost(blocker, projectileBlockStaminaFraction, false)));
                 stats.setFatigue(fatigue);
                 if (fatigue.getCurrent() <= 0.f)
                     openBrutalGuard(blocker);

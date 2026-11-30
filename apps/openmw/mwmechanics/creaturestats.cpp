@@ -563,6 +563,7 @@ namespace MWMechanics
 
     void CreatureStats::readState(const ESM::CreatureStats& state)
     {
+        mBrutalStamina = {};
         mBrutalPlayerDeathPush = {};
         mBrutalWoundedFall = {};
         mBrutalWoundedFallAttacker = {};

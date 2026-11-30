@@ -914,7 +914,7 @@ namespace MWMechanics
         stats.setFatigue(fatigue);
     }
 
-    void Actors::updateFatigue(const MWWorld::Ptr& ptr, float duration, bool sprinting) const
+    void Actors::updateFatigue(const MWWorld::Ptr& ptr, float duration, bool sprinting, bool attacksPaused) const
     {
         const auto& cls = ptr.getClass();
         CreatureStats& stats = cls.getCreatureStats(ptr);
@@ -927,6 +927,21 @@ namespace MWMechanics
         const bool brutalStamina = player && game.mBrutalEnabled && game.mBrutalStamina;
         const bool spendingSprintFatigue = sprinting && brutalStamina && game.mKineticPlayerMovement
             && !MWBase::Environment::get().getWorld()->getGodModeState();
+
+        float recoveryDuration = duration;
+        if (game.mBrutalEnabled && game.mBrutalStamina)
+        {
+            const auto actor = mIndex.find(ptr.mRef);
+            const bool attacking = !attacksPaused && actor != mIndex.end()
+                && actor->second->getCharacterController().isBrutalMeleeAttackActive();
+            recoveryDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking,
+                MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime(), duration);
+            if (stats.mBrutalStamina.mExhausted
+                && fatigue.getCurrent() >= std::max(0.f, fatigue.getBase()) * BrutalStamina::ExhaustionReserve)
+                stats.mBrutalStamina.mExhausted = false;
+        }
+        else
+            stats.mBrutalStamina = {};
 
         // A fortify effect can raise current fatigue above its base value.
         if (!spendingSprintFatigue && fatigue.getCurrent() >= fatigue.getBase())
@@ -946,6 +961,10 @@ namespace MWMechanics
             // Leave exhaustion visible until the sprint input controller selects a new gait.
             return;
         }
+
+        duration = recoveryDuration;
+        if (duration <= 0.f)
+            return;
 
         if (brutalStamina && stats.mBrutalBlockRequested && stats.mBrutalBlockRaised)
         {
@@ -1638,7 +1657,7 @@ namespace MWMechanics
             }
             const int actorsProcessingRange = Settings::game().mActorsProcessingRange;
             const auto& game = Settings::game();
-            const bool deferPlayerFatigue = game.mBrutalEnabled && game.mBrutalStamina && game.mKineticPlayerMovement;
+            const bool deferCombatFatigue = game.mBrutalEnabled && game.mBrutalStamina;
 
             // AI and magic effects update
             for (Actor& actor : mActors)
@@ -1683,7 +1702,7 @@ namespace MWMechanics
                     const bool cellChanged = worldScene->hasCellChanged();
                     const MWWorld::Ptr actorPtr = actor.getPtr(); // make a copy of the map key to avoid it being
                                                                   // invalidated when the player teleports
-                    updateActor(actorPtr, duration, isPlayer && deferPlayerFatigue);
+                    updateActor(actorPtr, duration, deferCombatFatigue);
 
                     // Looping magic VFX update
                     // Note: we need to do this before any of the animations are updated.
@@ -1790,6 +1809,9 @@ namespace MWMechanics
 
                 if (!inRange)
                 {
+                    // Suspended animation must not suspend ordinary recovery.
+                    if (deferCombatFatigue)
+                        updateFatigue(actor.getPtr(), duration, false, true);
                     actor.getPtr().getRefData().getBaseNode()->setNodeMask(0);
                     world->setActorActive(actor.getPtr(), false);
                     continue;
@@ -1820,6 +1842,8 @@ namespace MWMechanics
                 }
 
                 ctrl.update(duration);
+                if (deferCombatFatigue)
+                    updateFatigue(actor.getPtr(), duration, false);
 
                 updateVisibility(actor.getPtr(), ctrl);
             }
@@ -1828,7 +1852,7 @@ namespace MWMechanics
             {
                 MWBase::Environment::get().getWorld()->applyDeferredPreviewRotationToPlayer(duration);
                 playerCharacter->update(duration);
-                if (deferPlayerFatigue)
+                if (deferCombatFatigue)
                     updateFatigue(player, duration, playerCharacter->isBrutalSprinting());
                 playerCharacter->setVisibility(1.f);
                 MWBase::LuaManager::ActorControls* luaControls

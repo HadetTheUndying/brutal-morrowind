@@ -5,6 +5,37 @@ engine and bundled Lua scripts. The Dark Messiah importer and its generated
 animations are unchanged: the required import recipe remains **38**. Existing
 imports from 0.3.2 and 0.3.3 can be reused when updating the package.
 
+## Melee fatigue and repeated blocked attacks
+
+With Brutal stamina enabled, natural fatigue recovery pauses for both player
+and NPC melee windups, held charges, strikes and animation recovery. It resumes
+0.35 seconds after the attack ends or is cancelled. The delay uses simulation
+time and integrates partial frames. Sprint spending still applies during an
+attack; Restore Fatigue effects remain separate from natural recovery.
+
+A player's light strike into an active guard costs a fraction of the attacker's
+base maximum fatigue: `clamp(0.05 * (n - 1), 0.05, 0.25)`. Successive blocked
+strikes cost 5%, 5%, 10%, 15%, 20%, then 25%. The series starts over after
+more than 1.5 seconds without a melee attack. A defender lowering its guard
+does not reset a player who continues attacking. Missing or changing targets
+does not immediately clear the series. One native stroke pays once even if a
+sweep meets multiple guards; separately authored dagger/staff strikes each pay
+for their own contact. Open hits and misses retain their ordinary costs.
+
+When a guarded impact empties the player's fatigue, the current stroke finishes
+but queued continuation is discarded. New melee attacks become available after
+15% of base maximum fatigue has recovered. Input during this pause does not
+suppress recovery. Switching equipment does not clear the exhaustion reserve.
+Charged guard-breaking contacts retain their one-third attacker cost.
+
+NPC melee defensive costs are multiplied by 0.85. Block skill still scales
+these costs by `1.25 - 0.005 * clamp(Block, 0, 100)`. A light block therefore
+costs an NPC with Block 50 about 9.44% of its own base maximum fatigue, and a
+heavy contact costs twice that amount. Player defensive costs and projectile
+block costs retain their previous formulas. Disabling Brutal stamina restores
+the previous recovery and attack-cost behavior. These runtime states reset on
+loading a save; the NPC's decision to guard against a drawn bow is separate.
+
 ## NPC pursuit and combat distance
 
 Armed melee NPCs keep following a retreating target during their full windup.
@@ -128,6 +159,16 @@ Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
 
 ## Validation
+
+The fatigue change passed 21 first-person stamina scenarios and three
+sprint/ground-finisher regressions (24 runs, 711 checks). These cover sword,
+shield, paired daggers, staff and spear; imperial, tower and chitin NPC shields;
+Block 0/50/100; held charges, fast chains, interruption, exhaustion and renewed
+input; the series cap and pause reset; and disabling the stamina replacement.
+An independent numeric audit matched 56 native contacts to their costs.
+The production series/recovery helpers also passed 135 model scenarios across
+fatigue maxima, Block, Athletics and 30/60/144 FPS, including frame integration
+and retaining a series while a defender temporarily lowers its shield.
 
 The sprint/jump fix passed 18 first-person gameplay runs with 245 checks,
 including grounded and airborne light/heavy input, charging before a jump,
