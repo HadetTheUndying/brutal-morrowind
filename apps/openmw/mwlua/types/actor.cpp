@@ -1169,6 +1169,8 @@ namespace MWLua
             }
             state["bodyMask"] = animation->getBodyAwarenessVisibilityMask();
             state["bodyHiddenForClinch"] = animation->isBodyAwarenessHiddenForClinch();
+            state["swimBodyLegsActive"] = animation->isSwimBodyLegsActive();
+            state["swimBodyTrailBlend"] = animation->getSwimBodyTrailBlend();
             state["primaryCarriedLeftShown"] = animation->getCarriedLeftShown();
             if (const auto matrix = animation->getBoneWorldMatrix("Camera"))
                 state["primaryCameraPosition"] = osg::Vec3f(matrix->getTrans());

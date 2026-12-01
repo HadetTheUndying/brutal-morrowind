@@ -58,8 +58,37 @@ namespace MWRender
             osg::Vec3f pivot = mRotationPivot;
             if (mRotationCarrier)
                 pivot += mRotationCarrier->getMatrix().getTrans();
+            osg::Vec3f postPivot = pivot;
+            if (mPivotTargetBlend > 0.f)
+            {
+                osg::ref_ptr<const osg::Node> target;
+                if (mPivotTarget.lock(target))
+                {
+                    osg::Matrixf localToNode;
+                    const osg::Node* cur = target.get();
+                    while (cur && cur != node)
+                    {
+                        if (const auto* transform = cur->asTransform())
+                            if (const auto* mt = transform->asMatrixTransform())
+                                localToNode *= mt->getMatrix();
+                        cur = cur->getNumParents() ? cur->getParent(0) : nullptr;
+                    }
+                    if (cur == node)
+                    {
+                        // Preserve the land pivot's natural forward/backward head lean (X/Y)
+                        // while cancelling only the downward Z dip of the target (Camera)
+                        // so looking down on the water surface never dips the eye underwater
+                        // and entering water does not shift the chest into frame.
+                        const osg::Vec3f targetPos = (localToNode * worldMat).getTrans();
+                        const osg::Vec3f rotatedPos = (targetPos - pivot) * osg::Matrixf::rotate(mRotate) + pivot;
+                        const float dz = rotatedPos.z() - targetPos.z();
+                        if (dz < 0.f)
+                            postPivot.z() += -dz * mPivotTargetBlend;
+                    }
+                }
+            }
             matrix = worldMat * osg::Matrixf::translate(-pivot) * osg::Matrixf::rotate(mRotate)
-                * osg::Matrixf::translate(pivot) * osg::Matrixf::inverse(parentWorld);
+                * osg::Matrixf::translate(postPivot) * osg::Matrixf::inverse(parentWorld);
         }
         else
         {

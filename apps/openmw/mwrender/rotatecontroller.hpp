@@ -4,6 +4,7 @@
 #include <components/sceneutil/nodecallback.hpp>
 #include <osg/Quat>
 #include <osg/Vec3f>
+#include <osg/observer_ptr>
 
 #include <functional>
 
@@ -32,6 +33,12 @@ namespace MWRender
             mUseRotationPivot = true;
         }
 
+        void setPivotTarget(const osg::Node* target, float blend)
+        {
+            mPivotTarget = target;
+            mPivotTargetBlend = blend;
+        }
+
         void setRotationCarrier(const osg::MatrixTransform* carrier) { mRotationCarrier = carrier; }
 
         /// An extra offset evaluated during the update traversal, after nodes traversed earlier are posed.
@@ -50,6 +57,8 @@ namespace MWRender
         osg::Vec3f mOffset;
         osg::Vec3f mRotationPivot;
         bool mUseRotationPivot = false;
+        osg::observer_ptr<const osg::Node> mPivotTarget;
+        float mPivotTargetBlend = 0.f;
         const osg::MatrixTransform* mRotationCarrier = nullptr;
         std::function<osg::Vec3f()> mOffsetProvider;
         osg::Quat mRotate;

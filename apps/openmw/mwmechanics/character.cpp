@@ -889,16 +889,6 @@ namespace MWMechanics
 
         mMovementState = movement;
         mBrutalSprintRequested = sprintRequested;
-        std::string::size_type swimpos = movementAnimName.find("swim");
-        if (!mAnimation->hasAnimation(movementAnimName))
-        {
-            if (swimpos != std::string::npos)
-            {
-                movementAnimName.erase(swimpos, 4);
-                swimpos = std::string::npos;
-            }
-        }
-
         MWRender::Animation::BlendMask movemask = MWRender::BlendMask_All;
 
         std::string_view weapShortGroup = getWeaponShortGroup(mWeaponType);
@@ -906,6 +896,21 @@ namespace MWMechanics
         // Non-biped creatures don't use spellcasting-specific movement animations.
         if (!isRealWeapon(mWeaponType) && !mPtr.getClass().isBipedal(mPtr))
             weapShortGroup = {};
+
+        std::string::size_type swimpos = movementAnimName.find("swim");
+        // Imported DM first-person swim clips are bare-handed strokes. Keep
+        // armed, spell, fist, bow, thrown and probe stances when drawn in water.
+        const bool bareSwimOnly = swimpos != std::string::npos && !weapShortGroup.empty()
+            && mPtr == getPlayer() && brutalDmFirstPerson()
+            && MWBase::Environment::get().getWorld()->isFirstPerson();
+        if (bareSwimOnly || !mAnimation->hasAnimation(movementAnimName))
+        {
+            if (swimpos != std::string::npos)
+            {
+                movementAnimName.erase(swimpos, 4);
+                swimpos = std::string::npos;
+            }
+        }
 
         if (swimpos == std::string::npos && !weapShortGroup.empty())
         {
@@ -968,8 +973,12 @@ namespace MWMechanics
                 || movementAnimName == "walkleft1h" || movementAnimName == "walkright1h");
         const bool carryStep = npcWalk
             && mAnimation->canCarryNpcWalkPhase(mCurrentMovement, movementAnimName);
+        const bool carrySwim = mPtr == getPlayer() && brutalDmFirstPerson()
+            && MWBase::Environment::get().getWorld()->isFirstPerson()
+            && mCurrentMovement.starts_with("swim") && movementAnimName.starts_with("swim");
         float startpoint = 0.f;
-        if (!mCurrentMovement.empty() && ((!npcWalk && movementAnimName == mCurrentMovement) || carryStep))
+        if (!mCurrentMovement.empty()
+            && ((!npcWalk && movementAnimName == mCurrentMovement) || carryStep || carrySwim))
             mAnimation->getInfo(mCurrentMovement, &startpoint);
 
         mMovementAnimationHasMovement = true;
@@ -1009,19 +1018,22 @@ namespace MWMechanics
                 // FIXME: should be pulled from the actual animation, but it is not presently loaded.
                 bool sneaking = mMovementState == CharState_SneakForward || mMovementState == CharState_SneakBack
                     || mMovementState == CharState_SneakLeft || mMovementState == CharState_SneakRight;
-                mMovementAnimSpeed = (sneaking ? 33.5452f : (isRunning() ? 222.857f : 154.064f));
+                bool swimming = swimpos != std::string::npos;
+                mMovementAnimSpeed = swimming ? (isRunning() ? 107.73f : 82.52f)
+                                              : (sneaking ? 33.5452f : (isRunning() ? 222.857f : 154.064f));
                 mMovementAnimationHasMovement = false;
                 const auto& cls = mPtr.getClass();
                 if (mPtr == getPlayer() && Settings::game().mKineticPlayerMovement
                     && (cls.getCreatureStats(mPtr).mBrutalGait != MWPhysics::PlayerKinetics::Gait_Stance
-                        || cls.getNormalizedEncumbrance(mPtr) > 1.f))
+                        || cls.getNormalizedEncumbrance(mPtr) > 1.f || swimming))
                 {
                     // Imported Dark Messiah clips play at their authored rate at DM's speeds.
                     namespace K = MWPhysics::PlayerKinetics;
-                    mMovementAnimSpeed = sneaking ? K::SneakSpeed
-                        : sprintAnim            ? K::SprintSpeed
-                        : isRunning()           ? K::RunSpeed
-                                                : K::WalkSpeed;
+                    mMovementAnimSpeed = swimming ? K::SwimSpeed
+                        : sneaking                ? K::SneakSpeed
+                        : sprintAnim              ? K::SprintSpeed
+                        : isRunning()             ? K::RunSpeed
+                                                  : K::WalkSpeed;
                 }
             }
         }
@@ -1056,10 +1068,12 @@ namespace MWMechanics
 
         // Imported first-person melee sets distinguish bare and armed crouch.
         // The common bare clip must not replace stock bows, spells, fists or probes.
+        // Imported DM swimming idle is likewise bare-handed only.
         const std::string_view shortGroup = getWeaponShortGroup(mWeaponType);
-        const bool importedWeaponSneak = mIdleState == CharState_IdleSneak && mPtr == getPlayer()
-            && brutalDmFirstPerson() && MWBase::Environment::get().getWorld()->isFirstPerson()
-            && !shortGroup.empty();
+        const bool brutalFp = mPtr == getPlayer() && brutalDmFirstPerson()
+            && MWBase::Environment::get().getWorld()->isFirstPerson();
+        const bool importedWeaponSneak = mIdleState == CharState_IdleSneak && brutalFp && !shortGroup.empty();
+        const bool importedWeaponSwim = mIdleState == CharState_IdleSwim && brutalFp && !shortGroup.empty();
         bool importedCrouch = false;
         if (importedWeaponSneak && isRealWeapon(mWeaponType) && mWeaponType != ESM::Weapon::PickProbe)
         {
@@ -1081,7 +1095,8 @@ namespace MWMechanics
         // Only play "idleswim" or "idlesneak" if they exist. Otherwise, fallback to
         // "idle"+weapon or "idle".
         bool fallback = mIdleState != CharState_Idle
-            && (!mAnimation->hasAnimation(idleGroup) || (importedWeaponSneak && !importedCrouch));
+            && (!mAnimation->hasAnimation(idleGroup) || (importedWeaponSneak && !importedCrouch)
+                || importedWeaponSwim);
         if (fallback)
         {
             priority = getIdlePriority(CharState_Idle);

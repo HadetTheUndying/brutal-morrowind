@@ -358,6 +358,12 @@ namespace MWRender
         float mLevitationLegTime = 0.f;
         double mLevitationSwayTime = 0.;
         std::array<osg::ref_ptr<RotateController>, 2> mLevitationLegControllers;
+        bool mSwimBodyLegsActive = false;
+        float mSwimBodyLegTime = 0.f;
+        float mSwimBodyEnterBlend = 0.f;
+        float mSwimBodyTrailBlend = 0.f;
+        osg::Vec3d mSwimBodyPrevOrigin;
+        bool mSwimBodyHasPrevOrigin = false;
         void alignBodyAwareness(float duration);
         std::string bodyAwarenessGroup(
             const NpcAnimation& body, const std::string& group, bool sneaking, bool sprinting) const;
@@ -439,6 +445,7 @@ namespace MWRender
         void setRenderBin();
 
         osg::ref_ptr<RotateController> mFirstPersonNeckController;
+        float mSwimCameraPivotBlend = 0.f;
 
         static bool isFemalePart(const ESM::BodyPart* bodypart);
         static NpcType getNpcType(const MWWorld::Ptr& ptr);
@@ -593,6 +600,9 @@ namespace MWRender
         unsigned int getBodyAwarenessVisibilityMask() const
         { return mBodyAwarenessRoot ? mBodyAwarenessRoot->getNodeMask() : 0u; }
         bool isBodyAwarenessHiddenForClinch() const { return mBodyAwarenessHiddenForClinch; }
+        bool isSwimBodyLegsActive() const { return mSwimBodyLegsActive; }
+        float getSwimBodyTrailBlend() const { return mSwimBodyTrailBlend; }
+        bool isPlayingSwimArms() const;
         bool hasPlayerShadowBody() const { return mPlayerShadowAnimation.valid(); }
         /// True when the eye follows the visible torso instead of a fixed sneak height.
         bool hasBodyEyeFollow() const;

@@ -229,6 +229,7 @@ def main():
     imp.loop(out, 'idle', '@idle_middle')
     imp.loop(out, 'idle1h', '@Combat_Idle', 'anm_sword_noshield_idle')
     imp.loop(out, 'idlesneak', '@Crouch_Idle')
+    imp.loop(out, 'idleswim', '@Player_swim_idle')
     for mode, source in [('walk', 'Walk'), ('run', 'Run'), ('sneak', 'Crouch')]:
         for direction, compass in [('forward', 'N'), ('back', 'S'), ('left', 'W'), ('right', 'E')]:
             clip = 'a_'+source+compass

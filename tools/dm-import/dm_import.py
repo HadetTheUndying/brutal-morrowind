@@ -29,9 +29,9 @@ ANIMATION = ROOT / 'scripts/animation'
 CREATURES = ROOT / 'scripts/creatures'
 EFFECTS = ROOT / 'scripts/effects'
 CALIBRATION = HERE / 'calibration'
-RECIPE_VERSION = 38  # Misc::DarkMessiahData::sRecipe in the engine must match.
+RECIPE_VERSION = 39  # Misc::DarkMessiahData::sRecipe in the engine must match.
 # Conversion steps per import, for progress reporting.
-TOTAL_STEPS = 47
+TOTAL_STEPS = 48
 KEYFRAMES = ('.kf', '.yaml')
 # Steps run side by side, one core each; the matrices involved are 4x4.
 ENVIRONMENT = dict(os.environ, OMP_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', MKL_NUM_THREADS='1')
@@ -551,6 +551,8 @@ class Importer:
                          '--body', self.stage('body-jump'))
                 self.run('Sword cleaning', ANIMATION / 'import_sword_wipe.py', *self.source,
                          '--camera-contract', self.contract, '--arms', arms, '--calibration', CALIBRATION)
+                self.run('Swimming arms', ANIMATION / 'import_swim.py', *self.source,
+                         '--camera-contract', self.contract, '--arms', arms)
                 self.run('Footstep keys', ANIMATION / 'add_footstep_keys.py', self.stage('npc'))
             except BaseException:
                 # One failed or cancelled step stops the others instead of waiting for them.

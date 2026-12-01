@@ -1262,6 +1262,10 @@ namespace MWRender
                     && (owner->isBodyAwarenessHiddenForClinch() || owner->isPlayingGroundFinisher()))
                     || (owner->hasPlayerShadowBody() && (visitor->getTraversalMask() & Mask_PlayerShadow))))
                 return;
+            if (auto* cull = dynamic_cast<osgUtil::CullVisitor*>(visitor))
+                if (const osg::Camera* cam = cull->getCurrentCamera(); cam && cam->getName() == "RefractionCamera")
+                    if (!mBodyAwareness)
+                        return;
             if (mBodyAwareness && owner && MWMechanics::brutalDmFirstPerson())
                 if (auto* cull = dynamic_cast<osgUtil::CullVisitor*>(visitor))
                 {
@@ -1324,13 +1328,22 @@ namespace MWRender
             osgUtil::CullVisitor* cv = static_cast<osgUtil::CullVisitor*>(nv);
             if (mHeldState && !(cv->getTraversalMask() & Mask_FirstPerson))
                 return;
+            osg::ref_ptr<NpcAnimation> actor;
+            const bool hasActor = mActor.lock(actor);
+            const bool swimArms = hasActor && actor->isPlayingSwimArms();
+            if (const osg::Camera* cam = cv->getCurrentCamera(); cam && cam->getName() == "RefractionCamera")
+            {
+                if (mHeldState || !swimArms)
+                    return;
+                traverse(node, nv);
+                return;
+            }
             if (mHeldState)
                 cv->pushStateSet(mHeldState);
             float fov, aspect, zNear, zFar;
             const bool perspective = cv->getProjectionMatrix()->getPerspective(fov, aspect, zNear, zFar);
-            float targetFov = mFov;
-            osg::ref_ptr<NpcAnimation> actor;
-            if (perspective && mActor.lock(actor))
+            float targetFov = swimArms ? fov : mFov;
+            if (perspective && hasActor && !swimArms)
             {
                 const std::string_view execution
                     = actor->isPlayingGroundFinisher() ? "brutal_ground_finisher" : "brutal_backstab_out";
@@ -1396,10 +1409,19 @@ namespace MWRender
         return {};
     }
 
+    bool NpcAnimation::isPlayingSwimArms() const
+    {
+        if (mBodyAwareness || mViewMode != VM_FirstPerson || useFullBodyFirstPerson()
+            || mPtr != MWMechanics::getPlayer() || !MWMechanics::brutalDmFirstPerson())
+            return false;
+        const std::string_view lower = getActiveGroup(BoneGroup_LowerBody);
+        return lower == "idleswim" || lower.starts_with("swimwalk") || lower.starts_with("swimrun");
+    }
+
     void NpcAnimation::setRenderBin()
     {
         if (mViewMode == VM_FirstPerson && !useFullBodyFirstPerson() && !isPlaying("brutal_backstab_out")
-            && !isPlayingGroundFinisher())
+            && !isPlayingGroundFinisher() && !isPlayingSwimArms())
         {
             [[maybe_unused]] static const bool prototypeAdded = [&] {
                 osg::ref_ptr<osgUtil::RenderBin> depthClearBin(new osgUtil::RenderBin);
@@ -1613,6 +1635,11 @@ namespace MWRender
     {
         resetBodyEyeFollow();
         mBodyAwarenessHiddenForClinch = false;
+        mSwimBodyLegsActive = false;
+        mSwimBodyLegTime = 0.f;
+        mSwimBodyEnterBlend = 0.f;
+        mSwimBodyTrailBlend = 0.f;
+        mSwimBodyHasPrevOrigin = false;
         mBodyAwarenessAnimation = nullptr;
         if (mBodyAwarenessRoot)
             mInsert->removeChild(mBodyAwarenessRoot);
@@ -1711,6 +1738,20 @@ namespace MWRender
             return;
         const osg::Matrixd parentWorld = osg::computeLocalToWorld(paths.front());
         const osg::Vec3d origin = parentWorld.getTrans();
+        float swimSpeed = 0.f;
+        if (mSwimBodyHasPrevOrigin && duration > 1e-4f)
+        {
+            const osg::Vec3d delta = origin - mSwimBodyPrevOrigin;
+            if (delta.length() < 100.0)
+            {
+                const double horizSpeed = std::hypot(delta.x(), delta.y()) / duration;
+                const double vertSpeed = std::abs(delta.z()) / duration;
+                swimSpeed = static_cast<float>(std::hypot(horizSpeed, std::max(0.0, vertSpeed - 15.0)));
+            }
+        }
+        mSwimBodyPrevOrigin = origin;
+        mSwimBodyHasPrevOrigin = true;
+
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         // Headroom can retain the camera's low blend after the authored slide has
         // ended. Never carry its ground tilt into an unrelated crouch/idle pose.
@@ -1725,8 +1766,44 @@ namespace MWRender
             mBodyGroundNormal = mBodyGroundUp = osg::Vec3f(0.f, 0.f, 1.f);
             mBodyGroundOffset = mBodyGroundLift = 0.f;
             mBodyGroundAnchor = osg::Vec3f(origin);
+
+            // Smoothly step the visible body slightly back on water entry so looking
+            // down around the eye-centered swim pivot clears the chest and reveals the
+            // dangling legs; as swim speed rises, smoothly trail the legs behind the
+            // player and glide them back vertically underneath on stop.
+            const float enterTarget = mSwimBodyLegsActive ? 1.f : 0.f;
+            const float enterAlpha = duration > 0.f ? 1.f - std::exp(-duration / 0.22f) : 1.f;
+            mSwimBodyEnterBlend += (enterTarget - mSwimBodyEnterBlend) * enterAlpha;
+            if (mSwimBodyEnterBlend < 1e-4f)
+                mSwimBodyEnterBlend = 0.f;
+
+            const float targetTrail = mSwimBodyLegsActive
+                ? std::clamp((swimSpeed - 18.f) / 90.f, 0.f, 1.f)
+                : 0.f;
+            const float tau = !mSwimBodyLegsActive ? 0.18f
+                : (targetTrail > mSwimBodyTrailBlend ? 0.24f : 0.34f);
+            const float alpha = duration > 0.f ? 1.f - std::exp(-duration / tau) : 1.f;
+            mSwimBodyTrailBlend += (targetTrail - mSwimBodyTrailBlend) * alpha;
+            if (mSwimBodyTrailBlend < 1e-4f)
+                mSwimBodyTrailBlend = 0.f;
+
+            if (mSwimBodyEnterBlend > 0.f || mSwimBodyTrailBlend > 0.f)
+            {
+                const float e = mSwimBodyEnterBlend * mSwimBodyEnterBlend * (3.f - 2.f * mSwimBodyEnterBlend);
+                const float w = mSwimBodyTrailBlend * mSwimBodyTrailBlend * (3.f - 2.f * mSwimBodyTrailBlend);
+                const double idleRetreat = mBeastRace ? 2.0 : 4.0;
+                const osg::Vec3d pivot(0., -4., 104.);
+                const double pitchBack = -osg::DegreesToRadians(76.0) * w;
+                const osg::Vec3d shift(0., -idleRetreat * e - 14.0 * w, -6.0 * w);
+                const osg::Matrixd swimMatrix = osg::Matrixd::translate(-pivot)
+                    * osg::Matrixd::rotate(pitchBack, osg::X_AXIS)
+                    * osg::Matrixd::translate(pivot + shift);
+                mBodyAwarenessRoot->setMatrix(swimMatrix * mount);
+            }
             return;
         }
+        mSwimBodyEnterBlend = 0.f;
+        mSwimBodyTrailBlend = 0.f;
 
         const float response = 1.f - std::exp(-std::max(duration, 0.f) / .055f);
         std::optional<osg::Vec3d> footSupport, middleSupport;
@@ -2078,6 +2155,37 @@ namespace MWRender
         const std::string_view torso = mBodyAwarenessAnimation->getActiveGroup(BoneGroup_Torso);
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         const bool sliding = stats.mBrutalSlidePhase != 0 || stats.mBrutalSlideBlocked || stats.mBrutalSlideBlend > 0.f;
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        if (world->isSwimming(mPtr) && !world->isFlying(mPtr))
+        {
+            // Swimming has no matching upright DM body eye. Neither an armed run
+            // fallback nor a native horizontal swim pose may pull the eye down.
+            // Preserve the standing reference for the eventual return to land,
+            // and ease any running/crouch eye offset smoothly to zero on entry.
+            if (mBodyEyeLive || mBodyEyePassive || mBodyEyeHeld.length2() > 1e-6f)
+            {
+                mBodyEyeBlendFrom = mBodyEyeOutput;
+                mBodyEyeHeld = osg::Vec3f();
+                mBodyEyeBlendTime = mBodyEyeOutput.length2() > 1e-6f ? 0.f : -1.f;
+                mBodyEyePassive = mBodyEyeLive = false;
+            }
+            mBodyEyeStandingTime = 0.f;
+            if (mBodyEyeBlendTime >= 0.f)
+            {
+                mBodyEyeBlendTime += duration;
+                float w = std::clamp(mBodyEyeBlendTime / .2f, 0.f, 1.f);
+                w = w * w * (3.f - 2.f * w);
+                mBodyEyeOutput = mBodyEyeBlendFrom * (1.f - w);
+                if (mBodyEyeBlendTime >= .2f)
+                {
+                    mBodyEyeBlendTime = -1.f;
+                    mBodyEyeOutput = osg::Vec3f();
+                }
+            }
+            else
+                mBodyEyeOutput = osg::Vec3f();
+            return;
+        }
         const bool isPassive = passive(lower) && passive(torso) && !sliding && !stats.isDead();
 
         // The reference is the settled standing pose of whatever the player holds, so
@@ -2138,9 +2246,20 @@ namespace MWRender
         mLevitationLegTime += std::max(0.f, duration);
         if (levitating)
             mLevitationSwayTime += std::max(0.f, duration);
+        const bool swimming = MWMechanics::brutalDmFirstPerson() && mViewMode == VM_FirstPerson
+            && !stats.isDead() && !stats.getKnockedDown() && !stats.mBrutalClinchActive
+            && world->isSwimming(mPtr) && !world->isFlying(mPtr);
+        if (swimming != mSwimBodyLegsActive)
+        {
+            mSwimBodyLegsActive = swimming;
+            if (swimming)
+                mSwimBodyLegTime = 0.f;
+        }
         if (mBodyAwarenessAnimation)
         {
             alignBodyAwareness(duration);
+            if (mSwimBodyLegsActive)
+                mSwimBodyLegTime += std::max(0.f, duration) * (1.f + 0.35f * mSwimBodyTrailBlend);
             syncFirstPersonBodyPose(*mBodyAwarenessAnimation, duration);
             updateBodyEyeFollow(duration);
         }
@@ -2148,8 +2267,11 @@ namespace MWRender
         {
             if (mBodyAwarenessRoot)
             {
-                auto mount = mBodyAwarenessRoot->getMatrix();
-                if (mBeastRace && MWMechanics::brutalDmFirstPerson())
+                auto mount = (mSwimBodyEnterBlend > 0.f || mSwimBodyTrailBlend > 0.f)
+                    ? bodyAwarenessMount(false)
+                    : mBodyAwarenessRoot->getMatrix();
+                if (mSwimBodyEnterBlend <= 0.f && mSwimBodyTrailBlend <= 0.f
+                    && mBeastRace && MWMechanics::brutalDmFirstPerson())
                     mount.preMultTranslate(osg::Vec3d(0., sBeastBodyRetreat, 0.));
                 mPlayerShadowRoot->setMatrix(mount);
             }
@@ -2181,10 +2303,28 @@ namespace MWRender
             if (!body.hasAnimation(levitationGroup))
                 levitationGroup.clear();
         }
+        std::string swimBodyGroup;
+        bool beastSwimPose = false;
+        if (!body.mShadowOnly && mSwimBodyLegsActive)
+        {
+            if (!body.mBeastRace && body.hasAnimation("idleswim"))
+                swimBodyGroup = "idleswim";
+            else if (body.mBeastRace)
+            {
+                const bool armed = stats.getDrawState() == MWMechanics::DrawState::Weapon;
+                swimBodyGroup = armed && body.hasAnimation("jump1h") ? "jump1h" : "jump";
+                if (body.hasAnimation(swimBodyGroup))
+                    beastSwimPose = true;
+                else
+                    swimBodyGroup.clear();
+            }
+        }
         std::vector<std::pair<std::string, const AnimState*>> sources;
         std::set<std::string, std::less<>> wanted;
         if (!levitationGroup.empty())
             wanted.insert(levitationGroup);
+        if (!swimBodyGroup.empty())
+            wanted.insert(swimBodyGroup);
         for (const auto& [group, source] : mStates)
         {
             if (mViewmodelSet == BrutalViewmodel_Spear && group == "weapononehand"
@@ -2318,6 +2458,52 @@ namespace MWRender
                     pose.mAutoDisable = false;
                 }
             }
+            if (!swimBodyGroup.empty())
+            {
+                int maxPriority = 0;
+                for (const auto& [group, state] : body.mStates)
+                    if (group != swimBodyGroup)
+                        for (size_t i = 0; i < sNumBlendMasks; ++i)
+                            maxPriority = std::max(maxPriority, state.mPriority[static_cast<BoneGroup>(i)]);
+                const int swimPriority = maxPriority < std::numeric_limits<int>::max()
+                    ? maxPriority + 1 : maxPriority;
+                const AnimPriority priority(swimPriority);
+                auto found = body.mStates.find(swimBodyGroup);
+                if (found == body.mStates.end() || found->second.mStartKey != "start"
+                    || found->second.mStopKey != "stop")
+                {
+                    if (found != body.mStates.end())
+                        body.mStates.erase(found);
+                    body.play(swimBodyGroup, priority, BlendMask_All, false, 0.f, "start", "stop", 0.f, 0, false);
+                    found = body.mStates.find(swimBodyGroup);
+                }
+                if (found != body.mStates.end())
+                {
+                    auto& pose = found->second;
+                    if (!(pose.mPriority == priority) || pose.mBlendMask != BlendMask_All)
+                    {
+                        pose.mPriority = priority;
+                        pose.mBlendMask = BlendMask_All;
+                        reset = true;
+                    }
+                    const auto [loopStart, loopStop] = body.getLoopRange(pose);
+                    if (beastSwimPose)
+                    {
+                        // Adapt the upright levitation takeoff pose for digitigrade beast
+                        // swimming; the thigh RotateControllers add the water-treading kick.
+                        pose.setTime(std::min(pose.mStartTime + mSwimBodyLegTime, loopStart));
+                    }
+                    else
+                    {
+                        const float loopLen = loopStop - loopStart;
+                        pose.setTime(loopLen > 0.f ? loopStart + std::fmod(mSwimBodyLegTime, loopLen) : pose.mStartTime);
+                    }
+                    pose.mSpeedMult = 0.f;
+                    pose.mLoopCount = 0;
+                    pose.mPlaying = false;
+                    pose.mAutoDisable = false;
+                }
+            }
         }
         catch (...)
         {
@@ -2331,14 +2517,28 @@ namespace MWRender
         float swayWeight = mLevitationLegsActive ? std::min(mLevitationLegTime / .4f, 1.f)
             : std::max(0.f, 1.f - mLevitationLegTime / .25f);
         swayWeight = swayWeight * swayWeight * (3.f - 2.f * swayWeight);
+        const bool beastSwimSway = !body.mShadowOnly && body.mBeastRace && mSwimBodyEnterBlend > 0.f;
+        const float swimWeight = beastSwimSway
+            ? mSwimBodyEnterBlend * mSwimBodyEnterBlend * (3.f - 2.f * mSwimBodyEnterBlend)
+            : 0.f;
         for (size_t i = 0; i < body.mLevitationLegControllers.size(); ++i)
             if (auto& controller = body.mLevitationLegControllers[i])
             {
-                const double period = i == 0 ? 3.2 : 3.7;
-                const double phase = i == 0 ? 0. : 1.3;
-                const float angle = !mLevitationLegsActive && mLevitationSwayTime == 0. ? 0.f
-                    : osg::DegreesToRadians(2.5f) * swayWeight
+                float angle = 0.f;
+                if (mLevitationLegsActive || mLevitationSwayTime != 0.)
+                {
+                    const double period = i == 0 ? 3.2 : 3.7;
+                    const double phase = i == 0 ? 0. : 1.3;
+                    angle += osg::DegreesToRadians(2.5f) * swayWeight
                         * std::sin(mLevitationSwayTime * 2. * osg::PI / period + phase);
+                }
+                if (swimWeight > 0.f)
+                {
+                    const double period = i == 0 ? 1.9 : 2.3;
+                    const double phase = i == 0 ? 0. : 2.4;
+                    angle += osg::DegreesToRadians(6.5f) * swimWeight
+                        * std::sin(mSwimBodyLegTime * 2. * osg::PI / period + phase);
+                }
                 controller->setEnabled(angle != 0.f);
                 controller->setRotate(osg::Quat(angle, osg::Vec3f(1.f, 0.f, 0.f)));
             }
@@ -2895,7 +3095,7 @@ namespace MWRender
         {
             const auto* state = mObjectRoot->getStateSet();
             const bool overlay = state && state->useRenderBinDetails() && state->getBinName() == "DepthClear";
-            if (overlay == (isPlaying("brutal_backstab_out") || isPlayingGroundFinisher()))
+            if (overlay == (isPlaying("brutal_backstab_out") || isPlayingGroundFinisher() || isPlayingSwimArms()))
                 setRenderBin();
         }
         updateNpcGuardPose(timepassed);
@@ -2918,14 +3118,35 @@ namespace MWRender
                 osg::Quat(mGroundFinisherPitch.value_or(mPtr.getRefData().getPosition().rot[0] * rotateFactor),
                     osg::Vec3f(-1, 0, 0)));
             if (useFullBodyFirstPerson())
+            {
+                mSwimCameraPivotBlend = 0.f;
+                mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
                 mFirstPersonNeckController->setRotationPivot(
                     osg::Vec3f(0.f, Settings::game().mFirstPersonBodyForward.get(), 124.f + mFirstPersonOffset.z()));
+            }
             else if (MWMechanics::brutalDmFirstPerson())
             {
                 // The imported rig supplies its source-derived base eye. CameraAdd
-                // is an absolute offset about this pivot, including during pitch.
+                // is an absolute offset about this pivot on land, including during pitch.
+                // While swimming, pitch around the eye node itself so looking down on
+                // the surface does not dip the eye below the water plane; arms rotate
+                // around the same pivot and stay identically framed.
+                const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+                const MWBase::World* world = MWBase::Environment::get().getWorld();
+                const bool swimPivot = !stats.isDead() && world->isSwimming(mPtr) && !world->isFlying(mPtr);
+                constexpr float blendDuration = 0.25f;
+                const float step = std::max(0.f, timepassed) / blendDuration;
+                mSwimCameraPivotBlend = swimPivot ? std::min(1.f, mSwimCameraPivotBlend + step)
+                                                  : std::max(0.f, mSwimCameraPivotBlend - step);
+                const float w = mSwimCameraPivotBlend * mSwimCameraPivotBlend * (3.f - 2.f * mSwimCameraPivotBlend);
                 if (const auto* pivot = dynamic_cast<const osg::MatrixTransform*>(getNode("Brutal Camera Pivot")))
                     mFirstPersonNeckController->setRotationPivot(pivot->getMatrix().getTrans());
+                mFirstPersonNeckController->setPivotTarget(getNode("Camera"), w);
+            }
+            else
+            {
+                mSwimCameraPivotBlend = 0.f;
+                mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
             }
         }
 
@@ -4629,6 +4850,7 @@ namespace MWRender
         }
         else if (mViewMode == VM_Normal)
         {
+            mSwimCameraPivotBlend = 0.f;
             WeaponAnimation::addControllers(mNodeMap, mActiveControllers, mObjectRoot.get());
         }
     }
