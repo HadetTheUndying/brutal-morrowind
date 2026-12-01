@@ -635,8 +635,8 @@ namespace MWPhysics
         body->setInterpolationWorldTransform(bodyWorld);
         if (thickness > 0)
         {
-            body->setCcdMotionThreshold(thickness * 0.5f);
-            body->setCcdSweptSphereRadius(thickness * 0.8f);
+            body->setCcdMotionThreshold(thickness * 0.25f);
+            body->setCcdSweptSphereRadius(thickness * 0.75f);
             // Round parts would roll away down any slope. Rolling resistance has to grow with the size (holding
             // still takes a torque of weight x radius), so this holds them on slopes up to about 30 degrees.
             body->setRollingFriction(thickness);
@@ -659,7 +659,15 @@ namespace MWPhysics
             mBodies.push_back(part->mBody);
         for (const auto& joint : mJoints)
             mConstraints.push_back(joint.get());
-        mTaskScheduler->addRagdollBodies(mBodies, mConstraints, mJointFriction.get());
+        std::optional<btVector3> safeAnchor;
+        if (!mParts.empty())
+        {
+            const osg::Vec3f actorPos = mParts.front()->getPtr().getRefData().getPosition().asVec3();
+            const btVector3 rootOrigin = mParts.front()->mBody->getWorldTransform().getOrigin();
+            const btScalar anchorZ = btClamped(rootOrigin.z(), btScalar(actorPos.z() + 20.f), btScalar(actorPos.z() + 100.f));
+            safeAnchor = btVector3(actorPos.x(), actorPos.y(), anchorZ);
+        }
+        mTaskScheduler->addRagdollBodies(mBodies, mConstraints, mJointFriction.get(), safeAnchor);
         mRegistered = true;
     }
 
@@ -1014,14 +1022,29 @@ namespace MWPhysics
         return mLastPoses;
     }
 
+    namespace
+    {
+        float partSupportBottomZ(const btRigidBody* body, const btTransform& transform)
+        {
+            const auto* shape = body->getCollisionShape();
+            if (shape->isConvex())
+            {
+                const btVector3 localDown = transform.getBasis().transpose() * btVector3(0, 0, -1);
+                const btVector3 support
+                    = transform * static_cast<const btConvexShape*>(shape)->localGetSupportingVertex(localDown);
+                return float(support.z());
+            }
+            btVector3 lo, hi;
+            shape->getAabb(transform, lo, hi);
+            return float(lo.z());
+        }
+    }
+
     float Ragdoll::bottom() const
     {
         float z = std::numeric_limits<float>::max();
-        for (size_t i=0; i<mParts.size(); ++i)
-        {
-            btVector3 lo, hi; mParts[i]->mBody->getCollisionShape()->getAabb(mLastTransforms[i], lo, hi);
-            z = std::min(z, float(lo.z()));
-        }
+        for (size_t i = 0; i < mParts.size(); ++i)
+            z = std::min(z, partSupportBottomZ(mParts[i]->mBody, mLastTransforms[i]));
         return z;
     }
 
@@ -1038,9 +1061,7 @@ namespace MWPhysics
                 continue; // The lower half owns the persisted actor root/floor.
             if (LimbSevering::fragment(i, mSeveredLimbsMask))
                 continue; // A detached limb on a lower floor cannot move the torso's scene reference.
-            btVector3 lo, hi;
-            mParts[i]->mBody->getCollisionShape()->getAabb(mLastTransforms[i], lo, hi);
-            z = std::min(z, float(lo.z()));
+            z = std::min(z, partSupportBottomZ(mParts[i]->mBody, mLastTransforms[i]));
         }
         return z;
     }

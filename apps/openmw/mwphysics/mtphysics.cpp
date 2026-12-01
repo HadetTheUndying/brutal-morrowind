@@ -3,6 +3,7 @@
 #include "ragdollstep.hpp"
 #include "superkick.hpp"
 #include "limbsevering.hpp"
+#include <BulletDynamics/ConstraintSolver/btTypedConstraint.h>
 #include <BulletDynamics/Dynamics/btDiscreteDynamicsWorld.h>
 #include <BulletDynamics/Dynamics/btRigidBody.h>
 
@@ -868,6 +869,198 @@ namespace MWPhysics
             body->setInterpolationLinearVelocity(btVector3(0, 0, 0));
             body->setAngularVelocity(btVector3(0, 0, 0));
             body->setInterpolationAngularVelocity(btVector3(0, 0, 0));
+        }
+    }
+
+    namespace
+    {
+        struct StaticWorldRay final : btCollisionWorld::ClosestRayResultCallback
+        {
+            using ClosestRayResultCallback::ClosestRayResultCallback;
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                if (!(proxy->m_collisionFilterGroup & (CollisionType_World | CollisionType_Door | CollisionType_HeightMap))
+                    || (proxy->m_collisionFilterGroup & (CollisionType_Dynamic | CollisionType_Actor)))
+                    return false;
+                const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+                const auto* body = btRigidBody::upcast(object);
+                return !(body && body->getInvMass() > 0.f);
+            }
+        };
+
+        btVector3 outwardRayNormal(const btVector3& rawNormal, const btVector3& travel)
+        {
+            btVector3 normal = rawNormal;
+            if (normal.dot(travel) > btScalar(0))
+                normal = -normal;
+            const btScalar len2 = normal.length2();
+            return len2 > btScalar(1e-8) ? normal / btSqrt(len2) : btVector3(0, 0, 1);
+        }
+
+        void clipBodyVelocityAgainstNormal(btRigidBody* body, const btVector3& normal, btScalar tangentScale)
+        {
+            btVector3 linear = body->getLinearVelocity();
+            const btScalar vn = linear.dot(normal);
+            if (vn < btScalar(0))
+                linear -= normal * vn;
+            linear *= tangentScale;
+            const btVector3 angular = body->getAngularVelocity() * btScalar(0.5);
+            body->setLinearVelocity(linear);
+            body->setInterpolationLinearVelocity(linear);
+            body->setAngularVelocity(angular);
+            body->setInterpolationAngularVelocity(angular);
+        }
+    }
+
+    void PhysicsTaskScheduler::sanitizeRagdollSpawnUnsafe(const std::vector<btRigidBody*>& bodies,
+        const std::vector<btTypedConstraint*>& constraints, const btVector3& safeAnchor)
+    {
+        if (bodies.empty())
+            return;
+        // 1. If the root body itself spawned across a thin wall from the actor's standing center,
+        // shift the entire ragdoll back onto the room side before Bullet solves any contacts.
+        const btVector3 rootOrigin = bodies.front()->getWorldTransform().getOrigin();
+        if ((rootOrigin - safeAnchor).length2() > btScalar(1e-4))
+        {
+            StaticWorldRay rootRay(safeAnchor, rootOrigin);
+            mCollisionWorld->rayTest(safeAnchor, rootOrigin, rootRay);
+            if (rootRay.hasHit())
+            {
+                const btVector3 normal = outwardRayNormal(rootRay.m_hitNormalWorld, rootOrigin - safeAnchor);
+                const btScalar radius = std::max(bodies.front()->getCcdSweptSphereRadius(), btScalar(6));
+                btVector3 target = rootRay.m_hitPointWorld + normal * radius;
+                if ((target - safeAnchor).dot(rootOrigin - safeAnchor) < btScalar(0))
+                    target = safeAnchor;
+                const btVector3 shift = target - rootOrigin;
+                for (auto* body : bodies)
+                {
+                    btTransform t = body->getWorldTransform();
+                    t.setOrigin(t.getOrigin() + shift);
+                    body->setWorldTransform(t);
+                    body->setInterpolationWorldTransform(t);
+                }
+            }
+        }
+        // 2. Walk parent->child joints: pull back any outstretched animated limb that started
+        // poking through a wall, rock, or curved Telvanni root at the moment of ragdoll creation.
+        for (auto* constraint : constraints)
+        {
+            auto& parent = constraint->getRigidBodyA();
+            auto& child = constraint->getRigidBodyB();
+            const btVector3 pOrigin = parent.getWorldTransform().getOrigin();
+            const btVector3 cOrigin = child.getWorldTransform().getOrigin();
+            if ((cOrigin - pOrigin).length2() <= btScalar(1e-4))
+                continue;
+            StaticWorldRay ray(pOrigin, cOrigin);
+            mCollisionWorld->rayTest(pOrigin, cOrigin, ray);
+            if (!ray.hasHit())
+                continue;
+            const btVector3 normal = outwardRayNormal(ray.m_hitNormalWorld, cOrigin - pOrigin);
+            const btScalar radius = std::max(child.getCcdSweptSphereRadius(), btScalar(2));
+            btVector3 safeOrigin = ray.m_hitPointWorld + normal * radius;
+            StaticWorldRay verify(pOrigin, safeOrigin);
+            if ((safeOrigin - pOrigin).length2() > btScalar(1e-4))
+                mCollisionWorld->rayTest(pOrigin, safeOrigin, verify);
+            if (verify.hasHit())
+                safeOrigin = pOrigin + (ray.m_hitPointWorld - pOrigin) * btScalar(0.5);
+            btTransform t = child.getWorldTransform();
+            t.setOrigin(safeOrigin);
+            child.setWorldTransform(t);
+            child.setInterpolationWorldTransform(t);
+        }
+    }
+
+    void PhysicsTaskScheduler::keepRagdollsOutOfStaticWorldUnsafe(
+        const std::unordered_map<btRigidBody*, btTransform>& before)
+    {
+        if (before.empty())
+            return;
+        auto* world = static_cast<btDiscreteDynamicsWorld*>(mCollisionWorld);
+        // Pass 1: catch any active ragdoll body whose center crossed a zero-thickness static surface.
+        for (const auto& [body, previous] : before)
+        {
+            if (body->isStaticOrKinematicObject() || body->getInvMass() <= btScalar(0))
+                continue;
+            const btVector3 from = previous.getOrigin();
+            const btVector3 to = body->getWorldTransform().getOrigin();
+            if ((to - from).length2() <= btScalar(1e-6))
+                continue;
+            StaticWorldRay ray(from, to);
+            mCollisionWorld->rayTest(from, to, ray);
+            if (!ray.hasHit())
+                continue;
+            const btVector3 normal = outwardRayNormal(ray.m_hitNormalWorld, to - from);
+            const btScalar radius = std::max(body->getCcdSweptSphereRadius(), btScalar(2));
+            const btScalar fromDist = (from - ray.m_hitPointWorld).dot(normal);
+            btVector3 safeOrigin = fromDist >= radius ? (ray.m_hitPointWorld + normal * radius) : from;
+            if ((safeOrigin - from).length2() > btScalar(1e-6))
+            {
+                StaticWorldRay verify(from, safeOrigin);
+                mCollisionWorld->rayTest(from, safeOrigin, verify);
+                if (verify.hasHit())
+                    safeOrigin = from;
+            }
+            const btTransform fixed(previous.getRotation(), safeOrigin);
+            body->setWorldTransform(fixed);
+            body->setInterpolationWorldTransform(fixed);
+            clipBodyVelocityAgainstNormal(body, normal, btScalar(0.8));
+            world->updateSingleAabb(body);
+        }
+        // Pass 2: prevent any active joint from newly straddling a thin static wall/rock/root.
+        for (auto* constraint : mRagdollConstraints)
+        {
+            auto& parent = constraint->getRigidBodyA();
+            auto& child = constraint->getRigidBodyB();
+            if ((!parent.isActive() && !child.isActive())
+                || parent.isStaticOrKinematicObject() || child.isStaticOrKinematicObject()
+                || parent.getInvMass() <= btScalar(0) || child.getInvMass() <= btScalar(0))
+                continue;
+            const auto itA = before.find(&parent);
+            const auto itB = before.find(&child);
+            if (itA == before.end() || itB == before.end())
+                continue;
+            const btVector3 pNow = parent.getWorldTransform().getOrigin();
+            const btVector3 cNow = child.getWorldTransform().getOrigin();
+            if ((cNow - pNow).length2() <= btScalar(1e-6))
+                continue;
+            StaticWorldRay nowRay(pNow, cNow);
+            mCollisionWorld->rayTest(pNow, cNow, nowRay);
+            if (!nowRay.hasHit())
+                continue;
+            const btVector3 pPrev = itA->second.getOrigin();
+            const btVector3 cPrev = itB->second.getOrigin();
+            if ((cPrev - pPrev).length2() > btScalar(1e-6))
+            {
+                StaticWorldRay prevRay(pPrev, cPrev);
+                mCollisionWorld->rayTest(pPrev, cPrev, prevRay);
+                if (prevRay.hasHit())
+                    continue;
+            }
+            const btVector3 normal = outwardRayNormal(nowRay.m_hitNormalWorld, cNow - pNow);
+            const btScalar radius = std::max(child.getCcdSweptSphereRadius(), btScalar(2));
+            btVector3 safeOrigin = itB->second.getOrigin();
+            bool usePrev = true;
+            if ((safeOrigin - pNow).length2() > btScalar(1e-6))
+            {
+                StaticWorldRay checkPrev(pNow, safeOrigin);
+                mCollisionWorld->rayTest(pNow, safeOrigin, checkPrev);
+                if (checkPrev.hasHit())
+                    usePrev = false;
+            }
+            if (!usePrev)
+            {
+                safeOrigin = nowRay.m_hitPointWorld + normal * radius;
+                StaticWorldRay verify(pNow, safeOrigin);
+                if ((safeOrigin - pNow).length2() > btScalar(1e-6))
+                    mCollisionWorld->rayTest(pNow, safeOrigin, verify);
+                if (verify.hasHit())
+                    safeOrigin = pNow + (nowRay.m_hitPointWorld - pNow) * btScalar(0.5);
+            }
+            const btTransform fixed(itB->second.getRotation(), safeOrigin);
+            child.setWorldTransform(fixed);
+            child.setInterpolationWorldTransform(fixed);
+            clipBodyVelocityAgainstNormal(&child, normal, btScalar(0.75));
+            world->updateSingleAabb(&child);
         }
     }
 
@@ -1874,10 +2067,13 @@ namespace MWPhysics
     }
 
     void PhysicsTaskScheduler::addRagdollBodies(const std::vector<btRigidBody*>& bodies,
-        const std::vector<btTypedConstraint*>& constraints, btActionInterface* action)
+        const std::vector<btTypedConstraint*>& constraints, btActionInterface* action,
+        const std::optional<btVector3>& safeAnchor)
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         auto* world = static_cast<btDiscreteDynamicsWorld*>(mCollisionWorld);
+        if (safeAnchor)
+            sanitizeRagdollSpawnUnsafe(bodies, constraints, *safeAnchor);
         mCollisionObjects.reserve(mCollisionObjects.size() + bodies.size());
         for (auto* body : bodies)
         {
@@ -1887,7 +2083,10 @@ namespace MWPhysics
             mRagdollTransforms.emplace(body, RagdollTransformHistory{ transform, transform });
         }
         for (auto* constraint : constraints)
+        {
             world->addConstraint(constraint, false); // Per-pair exclusions are explicitly owned by the ragdoll.
+            mRagdollConstraints.push_back(constraint);
+        }
         if (action)
         {
             world->addAction(action);
@@ -1915,8 +2114,13 @@ namespace MWPhysics
         {
             std::lock_guard holdLock(mHoldStateMutex);
             for (auto* constraint : constraints)
+            {
+                mRagdollConstraints.erase(
+                    std::remove(mRagdollConstraints.begin(), mRagdollConstraints.end(), constraint),
+                    mRagdollConstraints.end());
                 if (constraint != mHeldState.joint)
                     world->removeConstraint(constraint);
+            }
         }
         for (auto* body : bodies)
         {
@@ -1988,6 +2192,8 @@ namespace MWPhysics
             world->removeAction(oldAction);
             mRagdollActions.erase(std::remove(mRagdollActions.begin(), mRagdollActions.end(), oldAction), mRagdollActions.end());
         }
+        mRagdollConstraints.erase(
+            std::remove(mRagdollConstraints.begin(), mRagdollConstraints.end(), constraint), mRagdollConstraints.end());
         world->removeConstraint(constraint);
         if (newAction)
         {
@@ -2111,6 +2317,8 @@ namespace MWPhysics
             *static_cast<RagdollStepAction*>(oldAction), constraint, world);
         world->removeAction(oldAction);
         mRagdollActions.erase(std::remove(mRagdollActions.begin(), mRagdollActions.end(), oldAction), mRagdollActions.end());
+        mRagdollConstraints.erase(
+            std::remove(mRagdollConstraints.begin(), mRagdollConstraints.end(), constraint), mRagdollConstraints.end());
         world->removeConstraint(constraint);
         world->addAction(newAction);
         mRagdollActions.push_back(newAction);
@@ -2187,7 +2395,13 @@ namespace MWPhysics
             *static_cast<RagdollStepAction*>(oldAction), nullptr, world);
         world->removeAction(oldAction);
         mRagdollActions.erase(std::remove(mRagdollActions.begin(), mRagdollActions.end(), oldAction), mRagdollActions.end());
-        for (auto* constraint : constraints) world->removeConstraint(constraint);
+        for (auto* constraint : constraints)
+        {
+            mRagdollConstraints.erase(
+                std::remove(mRagdollConstraints.begin(), mRagdollConstraints.end(), constraint),
+                mRagdollConstraints.end());
+            world->removeConstraint(constraint);
+        }
         world->addAction(newAction);
         mRagdollActions.push_back(newAction);
         const btVector3 separation = result.poseRestored ? btVector3(0, 0, 0)
@@ -2588,6 +2802,8 @@ namespace MWPhysics
             const btScalar subDt = mPhysicsDt / substeps;
             std::vector<std::pair<btRigidBody*, btTransform>> floorGuard;
             floorGuard.reserve(mDynamicTransforms.size());
+            std::unordered_map<btRigidBody*, btTransform> ragdollBefore;
+            ragdollBefore.reserve(mRagdollTransforms.size());
             for (int i = 0; i < substeps; ++i)
             {
                 updateReleasedGripPairs();
@@ -2598,8 +2814,12 @@ namespace MWPhysics
                 for (const auto& [body, history] : mDynamicTransforms)
                     if (body->isActive())
                         floorGuard.emplace_back(const_cast<btRigidBody*>(body), body->getWorldTransform());
+                ragdollBefore.clear();
+                for (const auto& [body, history] : mRagdollTransforms)
+                    ragdollBefore.emplace(const_cast<btRigidBody*>(body), body->getWorldTransform());
                 static_cast<btDiscreteDynamicsWorld*>(mCollisionWorld)->stepSimulation(subDt, 0);
                 keepDynamicObjectsAboveFloorUnsafe(floorGuard);
+                keepRagdollsOutOfStaticWorldUnsafe(ragdollBefore);
                 afterSuperKickStep(subDt);
                 updateFlyingObjectsUnsafe(subDt);
                 collectDynamicImpactsUnsafe(subDt);

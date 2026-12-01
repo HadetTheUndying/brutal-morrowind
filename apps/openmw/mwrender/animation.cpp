@@ -1209,7 +1209,7 @@ namespace MWRender
     {
         mRequestedActive = active;
         if (mSkeleton)
-            mSkeleton->setActive(mRagdollPose && active > 0 ? SceneUtil::Skeleton::Active
+            mSkeleton->setActive((mRagdollPose || mRagdollRecoveryProgress) && active > 0 ? SceneUtil::Skeleton::Active
                 : static_cast<SceneUtil::Skeleton::ActiveType>(active));
     }
 
@@ -2058,6 +2058,9 @@ namespace MWRender
             node->setMatrix(local);
         mRagdollLocalPose.clear();
         mRagdollPose = false;
+        // RagdollRecovery owns the transition out of the physical pose; discard stale pre-ragdoll
+        // blend state so smooth animation transitions do not blend through a standing idle frame.
+        mAnimBlendControllers.clear();
         resetActiveGroups();
         for (const auto& [node,callback]:recovery) node->addUpdateCallback(callback);
         mRagdollRecoveryControllers=std::move(recovery);
@@ -2408,6 +2411,7 @@ namespace MWRender
                                     data->removeUserObject(i);
                         }
                         if (!clinchItem && !daggerGuardItem && !independentDaggerItem
+                            && mRagdollRecoveryControllers.empty()
                             && (useSmoothAnims || slideArmState || clinchArmState || familyArmState || bodyCrouchState || primaryCrouchNode))
                         {
                             auto rules = bodyCrouchState ? bodyCrouchBlendRules(useSmoothAnims ? animsrc->mAnimBlendRules : nullptr) : clinchArmState ? (animsrc->mImportedFarArms ? familyClinchArmBlendRules() : clinchArmBlendRules())
@@ -3073,6 +3077,7 @@ namespace MWRender
                     node->removeUpdateCallback(callback);
                 }
                 mRagdollRecoveryControllers.clear();mRagdollRecoveryProgress.reset();
+                setActive(mRequestedActive);
             }
         }
         osg::Vec3f movement = advanceAnimationStates(duration);

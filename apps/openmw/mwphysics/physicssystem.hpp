@@ -444,6 +444,8 @@ namespace MWPhysics
             std::string_view reactionOverride = {}, const osg::Vec3f* impactPointOverride = nullptr);
         void refreshSuperKickActors();
         void processSuperKickContacts();
+        osg::Vec3f findSafeRecoveryPosition(Actor* actor, const osg::Vec3f& com, float bottomZ,
+            const std::optional<osg::Vec3f>& fallbackOrigin, const std::optional<float>& targetYaw, bool& outOnGround);
 
         void prepareSimulation(bool willSimulate, std::vector<Simulation>& simulations);
 
@@ -459,7 +461,8 @@ namespace MWPhysics
 
         using ObjectMap = std::unordered_map<const MWWorld::LiveCellRefBase*, std::shared_ptr<Object>>;
         struct PushRagdoll { float age=0.f, settled=0.f, peakZ=0.f, previousZ=0.f, downSpeed=0.f, unsupported=0.f;
-            bool landed=false, supported=false, knockDown=false; MWWorld::Ptr attacker; };
+            bool landed=false, supported=false, knockDown=false, hasSafeOrigin=false;
+            osg::Vec3f safeOrigin; MWWorld::Ptr attacker; };
         std::unordered_map<const MWWorld::LiveCellRefBase*, PushRagdoll> mPushRagdolls;
         struct SuperKickSource
         {

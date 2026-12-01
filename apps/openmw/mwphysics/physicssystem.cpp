@@ -1,6 +1,8 @@
 #include "physicssystem.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <optional>
 #include <memory>
 #include <vector>
@@ -34,6 +36,7 @@
 #include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadweap.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/resourcehelpers.hpp>
@@ -70,6 +73,7 @@
 #include <components/esm3/loadcrea.hpp>
 #include "../mwrender/animation.hpp"
 #include "collisiontype.hpp"
+#include "constants.hpp"
 
 #include "closestnotmerayresultcallback.hpp"
 #include "contacttestresultcallback.hpp"
@@ -1200,6 +1204,7 @@ namespace MWPhysics
             mKickWatches.erase(ptr.mRef);
             auto& state=mPushRagdolls[ptr.mRef]; state.peakZ=state.previousZ=position.z(); state.attacker=attacker;
             state.knockDown=knockDown;
+            state.safeOrigin=position; state.hasSafeOrigin=true;
             // Each surviving fall gets one equipment drop roll per held item.
             world->releaseNpcRagdollEquipment(ptr);
         } catch (...) {animation->endRagdollPose();throw;}
@@ -1258,10 +1263,14 @@ namespace MWPhysics
         mSuperKickVictims.erase(ptr.mRef);
         if (auto push = mPushRagdolls.find(ptr.mRef); push != mPushRagdolls.end())
         {
+            const osg::Vec3f savedOrigin = push->second.safeOrigin;
+            const bool hadOrigin = push->second.hasSafeOrigin;
             push->second = PushRagdoll{};
             push->second.attacker = attacker;
             push->second.peakZ = push->second.previousZ = body.getDynamics()[0].z();
             push->second.knockDown = true;
+            push->second.safeOrigin = savedOrigin;
+            push->second.hasSafeOrigin = hadOrigin;
         }
         // Each newly created body has handled its initial equipment release.
         // An existing body keeps any equipment it retained during the fall.
@@ -1672,44 +1681,352 @@ namespace MWPhysics
             if (update.diedWhileDown)
                 world->releaseNpcRagdollEquipment(ptr, true);
         }
-        for (const auto& ptr:recover)
+        for (const auto& recoverPtr : recover)
         {
-            auto* animation=world->getAnimation(ptr);
+            MWWorld::Ptr ptr = recoverPtr;
+            auto* animation = world->getAnimation(ptr);
+            std::vector<std::pair<std::string, osg::Matrixf>> poses;
+            std::optional<osg::Vec3f> safePos;
+            bool recoveredOnGround = false;
             std::string_view standUp;
-            if (animation && Settings::game().mDarkMessiahStandUp && !Settings::game().mBrutalClassicNpcAnimations)
-                if (const auto found=mRagdolls.find(ptr.mRef); found!=mRagdolls.end())
+            std::optional<float> standUpYaw;
+            if (const auto found = mRagdolls.find(ptr.mRef); found != mRagdolls.end())
+            {
+                // Copy poses before relocating/rotating the actor, which can resample the ragdoll's pose list.
+                poses = found->second->getLastBonePoses();
+                const auto dynamics = found->second->getDynamics();
+                std::optional<osg::Vec3f> fallbackOrigin;
+                if (const auto pushIt = mPushRagdolls.find(ptr.mRef);
+                    pushIt != mPushRagdolls.end() && pushIt->second.hasSafeOrigin)
+                    fallbackOrigin = pushIt->second.safeOrigin;
+                if (animation && Settings::game().mDarkMessiahStandUp && !Settings::game().mBrutalClassicNpcAnimations)
                 {
                     // SCHED_MM_STAND_UP_FRONT/BACK. Both clips start lying with the head behind the
                     // actor's final facing, face down (front) or face up (back). Turn the actor to
                     // face the ragdoll's feet, then reapply the same world bone poses so the short
                     // recovery blend starts from exactly what is on screen.
-                    // A copy: rotating the actor resamples the ragdoll's pose list.
-                    const std::vector<std::pair<std::string, osg::Matrixf>> poses=found->second->getLastBonePoses();
-                    const auto at=[&](std::string_view name) -> std::optional<osg::Vec3f> {
-                        for (const auto& [bone,matrix]:poses) if (bone==name) return matrix.getTrans();
-                        return std::nullopt; };
-                    const auto pelvis=at("Bip01 Pelvis"), head=at("Bip01 Head");
-                    const auto left=at("Bip01 L UpperArm"), right=at("Bip01 R UpperArm");
+                    const auto at = [&](std::string_view name) -> std::optional<osg::Vec3f> {
+                        for (const auto& [bone, matrix] : poses)
+                            if (bone == name)
+                                return matrix.getTrans();
+                        return std::nullopt;
+                    };
+                    const auto pelvis = at("Bip01 Pelvis"), head = at("Bip01 Head");
+                    const auto left = at("Bip01 L UpperArm"), right = at("Bip01 R UpperArm");
                     if (pelvis && head && left && right)
                     {
-                        const osg::Vec3f up=*head-*pelvis;
-                        osg::Vec3f feet(-up.x(),-up.y(),0.f);
-                        const osg::Vec3f front=(*left-*right)^up;
-                        const std::string_view group=front.z()<0.f ? "brutal_standup_front" : "brutal_standup_back";
-                        if (feet.normalize()>1e-3f && animation->hasAnimation(group))
+                        const osg::Vec3f up = *head - *pelvis;
+                        osg::Vec3f feet(-up.x(), -up.y(), 0.f);
+                        const osg::Vec3f front = (*left - *right) ^ up;
+                        const std::string_view group = front.z() < 0.f ? "brutal_standup_front" : "brutal_standup_back";
+                        if (feet.normalize() > 1e-3f && animation->hasAnimation(group))
                         {
-                            world->rotateObject(ptr,osg::Vec3f(0.f,0.f,std::atan2(feet.x(),feet.y())));
-                            for (const auto& [bone,matrix]:poses) animation->setBoneWorldMatrix(bone,matrix);
-                            standUp=group;
+                            standUpYaw = std::atan2(feet.x(), feet.y());
+                            standUp = group;
                         }
                     }
                 }
-            if (animation) animation->endRagdollPose(standUp.empty() ? .6f : .25f);
+                if (auto* actor = getActor(ptr); actor && !dynamics.empty())
+                    safePos = findSafeRecoveryPosition(
+                        actor, dynamics[0], found->second->bottom(), fallbackOrigin, standUpYaw, recoveredOnGround);
+
+                // Tear down physical ragdoll bodies before moveObject/rotateObject:
+                // PhysicsSystem::updateRotation calls stopNpcRagdoll(), which would otherwise
+                // call animation->endRagdollPose(0.f) prematurely and wipe mRagdollPose before
+                // our world-pose reapplication and recovery blend.
+                mKickWatches.erase(ptr.mRef);
+                mSuperKickVictims.erase(ptr.mRef);
+                mPushRagdolls.erase(ptr.mRef);
+                mRagdolls.erase(found);
+                if (auto* actor = getActor(ptr))
+                    actor->setRagdoll(false);
+            }
+            const float relocateDist = safePos ? (*safePos - ptr.getRefData().getPosition().asVec3()).length() : 0.f;
+            const bool relocated = relocateDist > 1e-2f;
+            if (relocated)
+                ptr = world->moveObject(ptr, *safePos, false, false);
+            if (standUpYaw)
+                world->rotateObject(ptr, osg::Vec3f(0.f, 0.f, *standUpYaw));
+            animation = world->getAnimation(ptr);
+            if (animation && (relocated || standUpYaw) && !poses.empty())
+                for (const auto& [bone, matrix] : poses)
+                    animation->setBoneWorldMatrix(bone, matrix);
+            if (animation)
+            {
+                const float baseBlend = standUp.empty() ? .6f : .25f;
+                const float blendDuration = baseBlend + std::min(.2f, relocateDist / 200.f);
+                animation->endRagdollPose(blendDuration);
+            }
             stopNpcRagdoll(ptr);
-            if (auto* actor=getActor(ptr)) {actor->setOnGround(false);actor->setInertialForce({});}
+            if (auto* actor = getActor(ptr))
+            {
+                actor->setOnGround(recoveredOnGround);
+                actor->setOnSlope(false);
+                actor->setInertialForce({});
+                actor->setStuckFrames(0);
+                actor->setLastStuckPosition({});
+                actor->updatePosition();
+                mTaskScheduler->updateSingleAabb(mActors.at(ptr.mRef), true);
+            }
             MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(ptr);
-            if (!standUp.empty()) MWBase::Environment::get().getMechanicsManager()->staggerActor(ptr,standUp);
+            if (!standUp.empty())
+                MWBase::Environment::get().getMechanicsManager()->staggerActor(ptr, standUp);
         }
+    }
+
+    osg::Vec3f PhysicsSystem::findSafeRecoveryPosition(Actor* actor, const osg::Vec3f& com, float bottomZ,
+        const std::optional<osg::Vec3f>& fallbackOrigin, const std::optional<float>& targetYaw, bool& outOnGround)
+    {
+        outOnGround = false;
+        const int staticMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
+        const osg::Vec3f half = actor->getHalfExtents();
+        const osg::Quat curQuat = Misc::Convert::toOsg(actor->getCollisionObject()->getWorldTransform().getRotation());
+        const osg::Vec3f curOffset = actor->getCollisionObjectPosition() - osg::Vec3f(actor->getPosition());
+        const osg::Vec3f localOffset = curQuat.inverse() * curOffset;
+        const osg::Quat targetQuat = (!actor->isRotationallyInvariant() && targetYaw)
+            ? osg::Quat(*targetYaw, osg::Vec3f(0.f, 0.f, -1.f))
+            : curQuat;
+        const btQuaternion rotation = Misc::Convert::toBullet(targetQuat);
+        const osg::Vec3f centerOffset = targetQuat * localOffset;
+        btCollisionShape* shape = actor->getCollisionObject()->getCollisionShape();
+
+        // Find true floor height at a candidate (x, y) near refZ without climbing onto high walls/ledges.
+        const auto findFloor = [&](float x, float y, float startZ, float minZ, float& floorZ) -> bool {
+            const auto hit = castRay(osg::Vec3f(x, y, startZ), osg::Vec3f(x, y, minZ), staticMask);
+            if (hit.mHit && hit.mHitNormal.z() > 0.5f)
+            {
+                floorZ = hit.mHitPos.z() + sGroundOffset;
+                return true;
+            }
+            return false;
+        };
+
+        struct RecoveryClearanceCallback final : btCollisionWorld::ContactResultCallback
+        {
+            const btCollisionObject* selfActor = nullptr;
+            btVector3 contactSum{ 0, 0, 0 };
+            btScalar maxX = 0, maxY = 0, maxZ = 0;
+            btScalar minDistance = 0;
+
+            explicit RecoveryClearanceCallback(const btCollisionObject* self)
+                : selfActor(self)
+            {
+                m_collisionFilterGroup = CollisionType_Actor;
+                m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
+            }
+
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                if (proxy->m_clientObject == selfActor)
+                    return false;
+                if (proxy->m_collisionFilterGroup & (CollisionType_Dynamic | CollisionType_Actor))
+                    return false;
+                const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+                const auto* body = btRigidBody::upcast(object);
+                if (body && body->getInvMass() > 0.f)
+                    return false;
+                return ContactResultCallback::needsCollision(proxy);
+            }
+
+            btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper*, int, int,
+                const btCollisionObjectWrapper*, int, int) override
+            {
+                if (contact.m_distance1 >= 0)
+                    return 0;
+                const btVector3 delta = contact.m_normalWorldOnB * -contact.m_distance1;
+                contactSum += delta;
+                maxX = std::max(std::abs(delta.x()), maxX);
+                maxY = std::max(std::abs(delta.y()), maxY);
+                maxZ = std::max(std::abs(delta.z()), maxZ);
+                if (contact.m_distance1 < minDistance)
+                    minDistance = contact.m_distance1;
+                return 0;
+            }
+        };
+
+        const auto testClearance = [&](const osg::Vec3f& footPos, btVector3& pushDelta, float& minDist) -> bool {
+            btCollisionObject probe;
+            probe.setCollisionShape(shape);
+            btTransform transform(rotation, Misc::Convert::toBullet(footPos + centerOffset));
+            probe.setWorldTransform(transform);
+            RecoveryClearanceCallback cb(actor->getCollisionObject());
+            mTaskScheduler->contactTest(&probe, cb);
+            minDist = float(cb.minDistance);
+            btVector3 delta = cb.contactSum;
+            if (std::abs(delta.x()) > cb.maxX && cb.maxX > 0)
+                delta *= cb.maxX / std::abs(delta.x());
+            if (std::abs(delta.y()) > cb.maxY && cb.maxY > 0)
+                delta *= cb.maxY / std::abs(delta.y());
+            if (std::abs(delta.z()) > cb.maxZ && cb.maxZ > 0)
+                delta *= cb.maxZ / std::abs(delta.z());
+            pushDelta = delta;
+            return cb.minDistance >= -0.05f;
+        };
+
+        // 1. Start at (com.x, com.y) snapped to true floor (or water / bottomZ).
+        float baseZ = bottomZ;
+        bool baseGrounded = findFloor(com.x(), com.y(), std::max(com.z(), bottomZ + 24.f), bottomZ - 32.f, baseZ);
+        const bool inWater = mWaterEnabled && com.z() < mWaterHeight;
+        if (!baseGrounded && inWater)
+            baseZ = bottomZ;
+
+        const osg::Vec3f baseCandidate(com.x(), com.y(), baseZ);
+        btVector3 pushDelta(0, 0, 0);
+        float baseMinDist = 0.f;
+        if (testClearance(baseCandidate, pushDelta, baseMinDist))
+        {
+            outOnGround = baseGrounded;
+            return baseCandidate;
+        }
+
+        // Line-of-sight anchor on the ragdoll's own side of every wall.
+        // Allow stepping clear of low floor clutter/crates/beds at waist height if headroom is clear,
+        // while strictly rejecting any path that crosses a wall, pillar, door, or overhanging root.
+        const osg::Vec3f losAnchor(com.x(), com.y(), std::max(com.z(), baseZ + 28.f));
+        const osg::Vec3f losHigh(com.x(), com.y(), std::max(losAnchor.z(), baseZ + 56.f));
+        const bool canUseHighLos = !castRay(losAnchor, losHigh, staticMask).mHit;
+        const auto unobstructedFromCom = [&](const osg::Vec3f& footPos) -> bool {
+            const osg::Vec3f chest(footPos.x(), footPos.y(), footPos.z() + std::min(half.z(), 48.f));
+            const osg::Vec3f flat(footPos.x(), footPos.y(), losAnchor.z());
+            const bool lowClear = ((flat - losAnchor).length2() <= 1.f || !castRay(losAnchor, flat, staticMask).mHit)
+                && ((chest - losAnchor).length2() <= 1.f || !castRay(losAnchor, chest, staticMask).mHit);
+            if (lowClear)
+                return true;
+            if (!canUseHighLos)
+                return false;
+            const osg::Vec3f flatHigh(footPos.x(), footPos.y(), losHigh.z());
+            const osg::Vec3f headCand(footPos.x(), footPos.y(), footPos.z() + std::min(half.z() * 1.5f, 96.f));
+            return ((flatHigh - losHigh).length2() <= 1.f || !castRay(losHigh, flatHigh, staticMask).mHit)
+                && ((chest - losHigh).length2() <= 1.f || !castRay(losHigh, chest, staticMask).mHit)
+                && !castRay(flatHigh, headCand, staticMask).mHit;
+        };
+
+        // 2. Iterative outward push-out along Bullet's contact normals, strictly on the ragdoll's side of walls.
+        osg::Vec3f current = baseCandidate;
+        bool currentGrounded = baseGrounded;
+        float currentDist = baseMinDist;
+        btVector3 curPush = pushDelta;
+        for (int iter = 0; iter < 6; ++iter)
+        {
+            btVector3 step(curPush.x(), curPush.y(), 0);
+            const btScalar horizLen = step.length();
+            if (horizLen > btScalar(1e-3))
+                step += (step / horizLen) * btScalar(sCollisionMargin + 0.5f);
+            else if (curPush.z() > btScalar(1e-3) && curPush.z() <= btScalar(Constants::sStepSizeUp))
+                step = btVector3(0, 0, curPush.z() + sCollisionMargin);
+            else
+                break;
+
+            osg::Vec3f next = current + Misc::Convert::toOsg(step);
+            float nextFloor = next.z();
+            const bool nextGrounded = findFloor(next.x(), next.y(), std::max(losAnchor.z(), next.z() + 24.f),
+                baseZ - 48.f, nextFloor);
+            if (nextGrounded && std::abs(nextFloor - baseZ) <= 48.f)
+                next.z() = nextFloor;
+            else if (!inWater && !nextGrounded)
+                break;
+
+            if (!unobstructedFromCom(next))
+                break;
+
+            btVector3 nextPush(0, 0, 0);
+            float nextDist = 0.f;
+            const bool clear = testClearance(next, nextPush, nextDist);
+            if (clear)
+            {
+                outOnGround = nextGrounded;
+                return next;
+            }
+            if (nextDist > currentDist + 0.05f)
+            {
+                current = next;
+                currentGrounded = nextGrounded;
+                currentDist = nextDist;
+                curPush = nextPush;
+            }
+            else
+                break;
+        }
+
+        // 3. Concentric ring search around (com.x, com.y) for the nearest unobstructed standing space
+        // (handles overhangs like Telvanni roots, beds, tables, rocks, and concave wall corners).
+        osg::Vec2f preferDir(0.f, 0.f);
+        if (fallbackOrigin)
+            preferDir = osg::Vec2f(fallbackOrigin->x() - com.x(), fallbackOrigin->y() - com.y());
+        if (preferDir.length2() < 1.f)
+            preferDir = osg::Vec2f(float(pushDelta.x()), float(pushDelta.y()));
+        if (preferDir.length2() > 1e-4f)
+            preferDir.normalize();
+
+        osg::Vec3f bestFallback = current;
+        bool bestFallbackGrounded = currentGrounded;
+        float bestFallbackDist = currentDist;
+
+        constexpr int kAngles = 16;
+        constexpr float kPi = 3.14159265358979323846f;
+        std::array<osg::Vec2f, kAngles> dirs;
+        for (int a = 0; a < kAngles; ++a)
+        {
+            const float angle = (2.f * kPi * a) / kAngles;
+            dirs[a] = osg::Vec2f(std::sin(angle), std::cos(angle));
+        }
+        if (preferDir.length2() > 0.5f)
+        {
+            std::sort(dirs.begin(), dirs.end(), [&](const osg::Vec2f& lhs, const osg::Vec2f& rhs) {
+                return (lhs * preferDir) > (rhs * preferDir);
+            });
+        }
+
+        for (float radius : { 10.f, 20.f, 32.f, 44.f, 58.f, 76.f, 96.f })
+        {
+            for (const osg::Vec2f& dir : dirs)
+            {
+                const float cx = com.x() + dir.x() * radius;
+                const float cy = com.y() + dir.y() * radius;
+                float cz = baseZ;
+                const bool grounded = findFloor(cx, cy, std::max(losAnchor.z(), baseZ + 32.f), baseZ - 64.f, cz);
+                if (!grounded && !inWater)
+                    continue;
+                if (grounded && std::abs(cz - baseZ) > 56.f)
+                    continue;
+                const osg::Vec3f candidate(cx, cy, cz);
+                if (!unobstructedFromCom(candidate))
+                    continue;
+                btVector3 candPush(0, 0, 0);
+                float candDist = 0.f;
+                if (testClearance(candidate, candPush, candDist))
+                {
+                    outOnGround = grounded;
+                    return candidate;
+                }
+                if (candDist > bestFallbackDist + 0.5f)
+                {
+                    bestFallback = candidate;
+                    bestFallbackGrounded = grounded;
+                    bestFallbackDist = candDist;
+                }
+            }
+        }
+
+        // 4. Last-resort fallback: only return to the standing origin if it is reasonably nearby
+        // (never teleport across a room over obstacles) and clear.
+        if (fallbackOrigin && (*fallbackOrigin - baseCandidate).length2() <= 96.f * 96.f)
+        {
+            float fz = fallbackOrigin->z();
+            const bool fGrounded = findFloor(fallbackOrigin->x(), fallbackOrigin->y(),
+                fallbackOrigin->z() + 32.f, fallbackOrigin->z() - 48.f, fz);
+            const osg::Vec3f fCandidate(fallbackOrigin->x(), fallbackOrigin->y(), fGrounded ? fz : fallbackOrigin->z());
+            btVector3 fPush(0, 0, 0);
+            float fDist = 0.f;
+            if (unobstructedFromCom(fCandidate) && testClearance(fCandidate, fPush, fDist))
+            {
+                outOnGround = fGrounded;
+                return fCandidate;
+            }
+        }
+
+        outOnGround = bestFallbackGrounded;
+        return bestFallback;
     }
 
     std::vector<osg::Vec3f> PhysicsSystem::getNpcRagdollState(const MWWorld::Ptr& ptr) const

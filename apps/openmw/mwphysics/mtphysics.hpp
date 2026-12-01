@@ -101,7 +101,8 @@ namespace MWPhysics
         void waitForRagdollStep();
 
         void addRagdollBodies(const std::vector<btRigidBody*>& bodies,
-            const std::vector<btTypedConstraint*>& constraints, btActionInterface* action);
+            const std::vector<btTypedConstraint*>& constraints, btActionInterface* action,
+            const std::optional<btVector3>& safeAnchor = std::nullopt);
         void removeRagdollBodies(const std::vector<btRigidBody*>& bodies,
             const std::vector<btTypedConstraint*>& constraints, btActionInterface* action);
         struct RagdollDetachSnapshot
@@ -244,6 +245,7 @@ namespace MWPhysics
         // Both the step history and its render clock are protected by mCollisionWorldMutex.
         std::unordered_map<const btRigidBody*, RagdollTransformHistory> mRagdollTransforms;
         std::vector<btActionInterface*> mRagdollActions;
+        std::vector<btTypedConstraint*> mRagdollConstraints;
         struct SuperKickProjectile
         {
             std::uint64_t kickId = 0;
@@ -325,6 +327,12 @@ namespace MWPhysics
         // where it was before the step: Bullet's contact against a triangle mesh flips once a thin hull
         // sinks deeper than half its thickness, and the item then falls through the world.
         void keepDynamicObjectsAboveFloorUnsafe(const std::vector<std::pair<btRigidBody*, btTransform>>& before);
+        // Prevent thin/fast ragdoll limbs and joints from crossing zero-thickness static triangle meshes
+        // (walls, rocks, Telvanni roots, doors, floors) where Bullet's double-sided contact normal flips.
+        void sanitizeRagdollSpawnUnsafe(const std::vector<btRigidBody*>& bodies,
+            const std::vector<btTypedConstraint*>& constraints, const btVector3& safeAnchor);
+        void keepRagdollsOutOfStaticWorldUnsafe(
+            const std::unordered_map<btRigidBody*, btTransform>& before);
         void clearObjectTrackingUnsafe(btCollisionObject* collisionObject);
         struct ReleasedGripPair { btCollisionObject* item; btCollisionObject* grip; };
         std::vector<ReleasedGripPair> mReleasedGripPairs;

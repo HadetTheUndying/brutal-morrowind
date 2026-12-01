@@ -5039,8 +5039,11 @@ namespace MWMechanics
         stats.setHitRecovery(true);
         mHitState = CharState_Hit;
         mCurrentHit = std::move(group);
-        playBlendedAnimation(mCurrentHit, Priority_Knockdown, MWRender::BlendMask_All,
-            true, 1.f, "start", "stop", 0.f, 0);
+        if (mCurrentHit == "brutal_standup_front" || mCurrentHit == "brutal_standup_back")
+            mAnimation->play(mCurrentHit, Priority_Knockdown, MWRender::BlendMask_All, true, 1.f, "start", "stop", 0.f, 0);
+        else
+            playBlendedAnimation(mCurrentHit, Priority_Knockdown, MWRender::BlendMask_All,
+                true, 1.f, "start", "stop", 0.f, 0);
         return true;
     }
 
