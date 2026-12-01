@@ -1,5 +1,6 @@
 #include <limits>
 #include "../../mwphysics/creaturerig.hpp"
+#include "../../mwphysics/ragdoll.hpp"
 #include "types.hpp"
 
 #include <array>
@@ -1622,6 +1623,7 @@ namespace MWLua
                     const auto& stats = target.getClass().getCreatureStats(target);
                     const bool aliveBefore = !stats.isDead();
                     const float healthBefore = stats.getHealth().getCurrent();
+                    const float fatigueBefore = stats.getFatigue().getCurrent();
                     const float maximumHealth = stats.getHealth().getModified();
                     const bool light = target.getClass().isNpc() && target != MWMechanics::getPlayer()
                         && Settings::game().mBrutalEnabled && attackerPtr == MWMechanics::getPlayer()
@@ -1673,6 +1675,26 @@ namespace MWLua
                         {
                             Log(Debug::Warning) << "Immediate lethal ragdoll unavailable: " << error.what();
                         }
+                    }
+                    else if (ordinaryKick && lethalVelocity && successful && aliveBefore && !stats.isDead()
+                        && Settings::game().mBrutalEnabled && Settings::game().mBrutalRagdoll
+                        && target.getType() == ESM::REC_NPC_ && target != MWMechanics::getPlayer() && fatigueBefore >= 0.f
+                        && stats.getFatigue().getCurrent() < 0.f)
+                    {
+                        // Own the fatigue knockout in the hit action. Mechanics'
+                        // generic exhaustion slump would otherwise create a body
+                        // before the delayed kick event and discard the boot's impulse.
+                        // The living ragdoll keeps the usual fatigue recovery lease;
+                        // the later kick cannot apply its impulse a second time.
+                        auto world = MWBase::Environment::get().getWorld();
+                        auto* animation = world->getAnimation(target);
+                        bool complete = animation && !animation->isRagdollPose() && !world->isSwimming(target);
+                        if (complete)
+                            for (const auto& bone : MWPhysics::Ragdoll::getRequiredBones())
+                                if (!animation->getBoneWorldMatrix(bone)) { complete = false; break; }
+                        // A missing rig must retain the delayed recoil, rather than
+                        // adding that ordinary push here and again in its event.
+                        if (complete) world->applyNpcKick(target, *lethalVelocity, attackerPtr, true);
                     }
                     if (attackId != 0)
                         lua->protectedCall([&](LuaUtil::LuaView& view) {

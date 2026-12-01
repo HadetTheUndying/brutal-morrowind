@@ -218,8 +218,12 @@ already in a living ragdoll receives one kick on that connected body; its pose
 and existing momentum remain continuous.
 
 The separate living recoil event may be rejected after death without losing
-the kick. A nonlethal hit still uses its ordinary grounded recoil or ledge
-handoff. This change does not alter damage, fatigue cost, adrenaline ownership
+the kick. A surviving NPC whose fatigue crosses below zero receives the same
+boot impulse when the damage action starts its living ragdoll. This prevents
+the generic exhaustion slump from claiming the body before the delayed recoil
+event. The NPC remains alive and recovers through the normal fatigue rules.
+Other nonlethal hits retain their grounded recoil or ledge handoff.
+This change does not alter damage, fatigue cost, adrenaline ownership
 or simulation time. Super kicks and slide trips retain their own channels;
 disabling ragdolls retains the normal death animation. Generic lethal melee
 hits keep their original impulse.
@@ -345,6 +349,16 @@ A light click during a sprint keeps the ordinary fast attack. A heavy windup
 started on the ground can transition into the falling attack when the player
 jumps. Airborne heavy attacks take priority over a ground rush; a light airborne
 click keeps its ordinary attack too.
+
+The fast-chain option controls short-click chains. Turning it off preserves
+the imported heavy attack's directions, source speed and charged hold; it does
+not replace a forward windup with Morrowind's thrust preparation. Classic mode
+and animation sources without the imported attack markers retain their fallback.
+
+Refreshing combat settings during an attack ends its weapon animation before
+resetting the controller's hit and charge state. A subsequent short click starts
+with a fresh clock instead of inheriting a completed windup. This also clears
+buffered bow shots; equipment attach/detach animations retain their own handling.
 
 Each original rush movement event adds an impulse in the player's current
 horizontal facing direction while the player is grounded. The impulse has no

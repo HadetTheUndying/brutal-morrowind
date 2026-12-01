@@ -503,6 +503,7 @@ namespace MWMechanics
         void updateBrutalSlide(float duration);
         void cancelBrutalSlide();
         void cancelBrutalCombo();
+        bool brutalChargedAvailable() const;
         bool brutalFastAvailable() const;
         void chooseBrutalChargedAttack();
         bool brutalActiveKey(const std::string& key) const;

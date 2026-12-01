@@ -2941,7 +2941,7 @@ namespace MWMechanics
         // Imported sections carry their own source clocks, including the original
         // attack-rate multiplier where applicable. Morrowind's weapon speed must
         // not multiply them again or compress the independent item/arm fades.
-        if (!sliding && brutalFastAvailable())
+        if (!sliding && brutalChargedAvailable())
             weapSpeed = 1.f;
         const int attackMask = sliding || stats.mBrutalSlideAttack
             ? MWRender::BlendMask_LeftArm | MWRender::BlendMask_RightArm : MWRender::BlendMask_All;
@@ -3386,7 +3386,7 @@ namespace MWMechanics
                         const bool spear = mPtr == getPlayer() && mWeaponType == ESM::Weapon::SpearTwoWide
                             && brutalDmFirstPerson()
                             && brutalActiveKey("brutal spear grip");
-                        if (brutalFastAvailable() || spear)
+                        if (brutalChargedAvailable() || spear)
                         {
                             chooseBrutalChargedAttack();
                             mBrutalSpearStrafe = getBrutalSpearStrafe();
@@ -3423,7 +3423,7 @@ namespace MWMechanics
         // Source has a distinct charged idle after the windup. Some are real
         // loops, others settle once and then retain their final pose.
         if (mUpperBodyState == UpperBodyState::AttackWindUp && getAttackingOrSpell()
-            && !mBrutalChargedHold && brutalFastAvailable())
+            && !mBrutalChargedHold && brutalChargedAvailable())
         {
             const float end = mAnimation->getTextKeyTime(mCurrentWeapon + ": " + getAttackAnimationType() + " max attack");
             if (end >= 0.f && mAnimation->getCurrentTime(mCurrentWeapon) >= end)
@@ -5595,12 +5595,19 @@ namespace MWMechanics
         return false;
     }
 
-    bool CharacterController::brutalFastAvailable() const
+    bool CharacterController::brutalChargedAvailable() const
     {
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
-        return Settings::game().mBrutalFastAttacks && mPtr == getPlayer() && mAnimation && brutalDmFirstPerson()
+        // The fast-chain option only controls short clicks. Imported heavy
+        // directions, source clocks and held poses remain part of the arm set.
+        return mPtr == getPlayer() && mAnimation && brutalDmFirstPerson()
             && (mCurrentWeapon == "weapononehand" || usesBrutalPairedWeapon()) && !stats.mBrutalSlideAttack
             && brutalActiveKey("fasta start");
+    }
+
+    bool CharacterController::brutalFastAvailable() const
+    {
+        return Settings::game().mBrutalFastAttacks && brutalChargedAvailable();
     }
 
     void CharacterController::chooseBrutalChargedAttack()
@@ -5735,7 +5742,7 @@ namespace MWMechanics
 
     bool CharacterController::startBrutalChargedHold()
     {
-        if (!brutalFastAvailable())
+        if (!brutalChargedAvailable())
             return false;
         const std::string attack = getAttackAnimationType();
         if (!brutalActiveKey(attack + " hold start") || !brutalActiveKey(attack + " hold stop"))
@@ -6704,10 +6711,32 @@ namespace MWMechanics
         if (!Settings::game().mBrutalSlide) cancelBrutalSlide();
         clearAnimQueue();
 
-        // Make sure we canceled the current attack or spellcasting,
-        // because we disabled attack animations anyway.
+        // A state refresh can keep the same animation sources (for example,
+        // when changing combo options). Merely resetting the controller leaves
+        // its old weapon clock alive: Animation::play would retain that group
+        // when the next windup starts. End the interrupted action first, but
+        // leave equipment attach/detach clips to their existing transition.
+        if (mUpperBodyState > UpperBodyState::WeaponEquipped && !mCurrentWeapon.empty())
+        {
+            mAnimation->disable(mCurrentWeapon);
+            if (mWeaponType == ESM::Weapon::MarksmanBow)
+                mAnimation->detachArrow();
+        }
         mCanCast = false;
         mCastingScriptedSpell = false;
+        mReadyToHit = false;
+        mAttackVictim = {};
+        mAttackSuccess = false;
+        mAttackStrength = -1.f;
+        mBrutalOffhandType = -1;
+        mBrutalChargedHold = mBrutalGuardCharge = false;
+        mBrutalGuardPress = false;
+        mBrutalGuardHeld = 0.f;
+        mBrutalBowRepeatUntil = -1.;
+        mBrutalBowRepeatQueued = mBrutalBowFastDraw = false;
+        mResetIdleOnAttackEnd = false;
+        auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+        stats.mBrutalSlashRight = stats.mBrutalSlideAttack = false;
         // Equipment can rebuild the viewmodel with the same right weapon.
         // A former set's queue and continuation history cannot enter the new one.
         mBrutalFast = BrutalFast::None;
