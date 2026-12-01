@@ -13,6 +13,7 @@
 #include <osg/FrameStamp>
 #include <osg/TriangleIndexFunctor>
 #include <components/debug/debuglog.hpp>
+#include <components/esm/defs.hpp>
 #include <components/esm3/loadweap.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/skeleton.hpp>
@@ -790,6 +791,44 @@ namespace MWRender
             return projected(between(a, b, t) * actor, between(cameraA, cameraB, t),
                 previousFovRatio * (1.f - t) + fovRatio * t);
         };
+        const osg::Vec3f eye(camera->getPosition());
+        osg::Vec3f camForward = osg::Matrixf::transform3x3(osg::Vec3f(0.f, 0.f, -1.f), cameraWorld);
+        camForward.normalize();
+        const float minContactDepth = std::max(float(near) + 4.f, 10.f);
+        // Only solid scenery in the forward strike zone that actually opposes the
+        // player's attack direction blocks a swing; hanging lights/clutter, overhead
+        // ceilings, behind-camera arcs, and narrow corridor walls along an open aim
+        // line are ignored.
+        const float maxHorizTan = std::tan(osg::DegreesToRadians(40.f));
+        const float maxUpTan = std::tan(osg::DegreesToRadians(35.f));
+        const float maxDownTan = std::tan(osg::DegreesToRadians(38.f));
+        constexpr float minSurfaceFacing = 0.65f;
+        const auto isSolidScenery = [](const MWWorld::Ptr& ptr) {
+            if (ptr.isEmpty())
+                return true;
+            const unsigned int type = ptr.getType();
+            return type == ESM::REC_STAT || type == ESM::REC_DOOR || type == ESM::REC_ACTI || type == ESM::REC_CONT
+                || type == ESM::REC_STAT4 || type == ESM::REC_DOOR4 || type == ESM::REC_ACTI4
+                || type == ESM::REC_CONT4;
+        };
+        bool aimRaySampled = false;
+        bool aimRayHit = false;
+        float aimRayDistance = std::numeric_limits<float>::infinity();
+        const auto isAimBlockedWithin = [&](float maxDistance) {
+            if (!aimRaySampled)
+            {
+                aimRaySampled = true;
+                MWPhysics::RayCastingResult aim{};
+                constexpr float probeLength = 160.f;
+                if (world->castRenderingRay(aim, eye, eye + camForward * probeLength, true, true)
+                    && isSolidScenery(aim.mHitObject))
+                {
+                    aimRayHit = true;
+                    aimRayDistance = (aim.mHitPos - eye) * camForward;
+                }
+            }
+            return aimRayHit && aimRayDistance <= maxDistance;
+        };
         float earliest = std::numeric_limits<float>::infinity();
         const auto test = [&](const osg::Vec3f& from, const osg::Vec3f& to, float t0, float t1, bool motion, const osg::Vec3f& localFrom, const osg::Vec3f& localTo) {
             if ((to - from).length2() < 1e-8f)
@@ -801,12 +840,45 @@ namespace MWRender
             const float when = motion ? t0 + ratio * (t1 - t0) : t1;
             if (when >= earliest)
                 return;
+            if (!isSolidScenery(hit.mHitObject))
+                return;
+            osg::Vec3f normal = hit.mHitNormal;
+            if (normal.normalize() < 1e-4f)
+                return;
+            if (normal * (eye - hit.mHitPos) < 0.f)
+                normal = -normal;
+            // A blade vertex moving outward from geometry it started behind during
+            // windup is leaving the surface, not striking into it.
+            if (motion)
+            {
+                const osg::Vec3f delta = to - from;
+                const float deltaLen = delta.length();
+                if (deltaLen > 1e-4f && (delta * normal) >= -0.10f * deltaLen)
+                    return;
+            }
+            const float normalFacing = -(normal * camForward);
+            if (normalFacing < minSurfaceFacing)
+                return;
+            const osg::Vec3f hitView = hit.mHitPos * view;
+            const float vz = -hitView.z();
+            if (vz < minContactDepth)
+                return;
+            if (std::abs(hitView.x()) > vz * maxHorizTan
+                || hitView.y() > vz * maxUpTan
+                || hitView.y() < -vz * maxDownTan)
+                return;
+            // When aiming down an open corridor or doorway, protruding wall ribs and
+            // arch edges must not cancel swings unless a head-on obstacle intrudes
+            // directly into the close central strike path.
+            const float planeAimDist = ((hit.mHitPos - eye) * normal) / (camForward * normal);
+            const bool aimObstructed = planeAimDist > 0.f && isAimBlockedWithin(std::min(planeAimDist, 130.f) + 24.f);
+            const bool closeCentralObstacle
+                = vz <= 60.f && std::abs(hitView.x()) <= 18.f && std::abs(hitView.y()) <= 22.f && normalFacing >= 0.80f;
+            if (!aimObstructed && !closeCentralObstacle)
+                return;
             earliest = when;
             contact.position = hit.mHitPos;
-            contact.normal = hit.mHitNormal;
-            contact.normal.normalize();
-            if (contact.normal * (osg::Vec3f(camera->getPosition()) - hit.mHitPos) < 0.f)
-                contact.normal = -contact.normal;
+            contact.normal = normal;
             contact.sweepFrom = from;
             contact.sweepTo = to;
             contact.sweepFraction = ratio;
