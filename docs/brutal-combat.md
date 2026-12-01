@@ -347,7 +347,11 @@ jumps. Airborne heavy attacks take priority over a ground rush; a light airborne
 click keeps its ordinary attack too.
 
 Each original rush movement event adds an impulse in the player's current
-horizontal facing direction. Turning between blows changes the direction of
+horizontal facing direction while the player is grounded. The impulse has no
+upward component: the normal collision solver follows downhill support. Jumping
+or walking off a ledge skips subsequent rush impulses without replaying them on
+landing; the attack animation continues while ordinary momentum and gravity
+control the flight. Turning between grounded blows changes the direction of
 the second impulse. Retained momentum uses Dark Messiah's rush surface friction
 until the animation ends or is interrupted. A successful first hit no longer
 clears that momentum. Actor and world collisions and the existing melee contact

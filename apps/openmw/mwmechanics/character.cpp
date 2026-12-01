@@ -5481,12 +5481,17 @@ namespace MWMechanics
             if (swing < 0.f || at < from || at > to || (mBrutalRushPushes & (1u << i)))
                 continue;
             mBrutalRushPushes |= 1u << i;
+            // These are planted-foot lunges, not air acceleration. Consume a
+            // missed marker too, so landing cannot replay a skipped impulse.
+            const auto world = MWBase::Environment::get().getWorld();
+            if (mInJump || !world->isOnGround(mPtr) || world->isSwimming(mPtr) || world->isFlying(mPtr))
+                continue;
             const float yaw = mPtr.getRefData().getPosition().rot[2];
-            osg::Vec3f impulse(std::sin(yaw) * 400.f, std::cos(yaw) * 400.f, 10.f);
-            impulse.normalize(); // mmplayer_rushattackpushfactor/z, then QCT pushplayercoeff.
+            // Let the collision solver follow the floor. Even a small upward
+            // component skips its ground probe and launches a downhill rush.
+            const osg::Vec3f impulse(std::sin(yaw), std::cos(yaw), 0.f);
             mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = true;
-            MWBase::Environment::get().getWorld()->addActorExternalVelocity(
-                mPtr, impulse * (strength[i] * MWPhysics::PlayerKinetics::DmScale));
+            world->addActorExternalVelocity(mPtr, impulse * (strength[i] * MWPhysics::PlayerKinetics::DmScale));
         }
     }
 
