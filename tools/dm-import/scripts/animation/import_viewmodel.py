@@ -810,7 +810,7 @@ class Viewmodel:
         attacks = 'first_animations_shield' if self.shield else 'first_animations_sword'
         segments, marks, offset, err = [], [(0, 'start')], 0., 0.
         armed, unarmed = self.stance_pose(), self.stance_pose(armed=False)
-        for phase, clip in [('equip', f'anm_sword_{kind}_quickdraw'), ('unequip', f'anm_sword_{kind}_undraw')]:
+        for phase, clip in [('equip', f'anm_sword_{kind}_draw'), ('unequip', f'anm_sword_{kind}_undraw')]:
             times, poses, e = self.segment('first_animations_basic', clip,
                 start_pose=unarmed[0] if phase == 'equip' else armed[0],
                 return_to=armed if phase == 'equip' else unarmed, runtime_entry=True); err = max(err, e)

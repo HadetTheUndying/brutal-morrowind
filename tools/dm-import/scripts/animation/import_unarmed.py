@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Retarget Dark Messiah's unarmed first-person idle, sprint and locomotion clips.
+
+Uses the anatomical bare-hand solver (`ObjectGrabImporter`) so both hands keep
+Dark Messiah's open/relaxed finger poses instead of clenched sword grips:
+- `idle` / `idlesneak` from `first_animations_basic/@idle01`
+- `brutal_sprint` from `first_animations_basic/@Megasprint`
+- `walk*`, `run*`, `sneak*` by transferring eye-relative wrist deltas from
+  `player_animations/a_Walk*` and `a_Run*` onto the calibrated `@idle01` base
+  pose via exact two-bone arm IK (Dark Messiah's `first_animations_basic.mdl`
+  has no unarmed walk/run/crouch sequences of its own).
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+
+from import_object_grab import ObjectGrabImporter
+from import_viewmodel import BASIS, FPS, Viewmodel
+from retarget_kf import matrix_quat, norm, quat_matrix
+
+
+FIRST_MODEL = 'first_animations_basic'
+BODY_MODEL = 'player_animations'
+BODY_REF_CLIP = '@idle_middle'
+
+# (output_group, player_animations_clip, max_gain)
+LOCOMOTION_SPECS = (
+    ('walkforward', 'a_WalkN', 0.55),
+    ('walkback', 'a_WalkS', 0.55),
+    ('walkleft', 'a_WalkW', 0.55),
+    ('walkright', 'a_WalkE', 0.55),
+    ('runforward', 'a_RunN', 0.65),
+    ('runback', 'a_RunS', 0.65),
+    ('runleft', 'a_RunW', 0.65),
+    ('runright', 'a_RunE', 0.65),
+    ('sneakforward', 'a_WalkN', 0.35),
+    ('sneakback', 'a_WalkS', 0.35),
+    ('sneakleft', 'a_WalkW', 0.35),
+    ('sneakright', 'a_WalkE', 0.35),
+)
+
+
+def unit(v):
+    n = norm(v)
+    return v / n if n > 1e-12 else np.array([1., 0., 0.])
+
+
+def swing(a, b):
+    """Minimal rotation matrix mapping unit vector a to unit vector b."""
+    a, b = unit(a), unit(b)
+    c = float(np.clip(np.dot(a, b), -1., 1.))
+    v = np.cross(a, b)
+    s = norm(v)
+    if s < 1e-8:
+        if c > 0.:
+            return np.eye(3)
+        axis = unit(np.cross(a, np.array([1., 0., 0.]) if abs(a[0]) < 0.9 else np.array([0., 1., 0.])))
+        return -np.eye(3) + 2. * np.outer(axis, axis)
+    k = np.array([[0., -v[2], v[1]], [v[2], 0., -v[0]], [-v[1], v[0], 0.]])
+    return np.eye(3) + k + (k @ k) * ((1. - c) / (s * s))
+
+
+def mix_rot(a, b, w):
+    """Slerp between 3x3 rotation matrices a and b."""
+    qa = np.asarray(matrix_quat(a), float)
+    qb = np.asarray(matrix_quat(b), float)
+    if np.dot(qa, qb) < 0.:
+        qb = -qb
+    dot = float(np.clip(np.dot(qa, qb), -1., 1.))
+    if dot > 0.999999:
+        q = (1. - w) * qa + w * qb
+        q /= norm(q)
+    else:
+        theta = np.arccos(dot)
+        q = (np.sin((1. - w) * theta) * qa + np.sin(w * theta) * qb) / np.sin(theta)
+    return quat_matrix(q[[1, 2, 3, 0]])
+
+
+def with_relaxed_fingers(dm_world, ref_dm):
+    """Replace DM finger bones with relaxed symmetric open-hand pose from player_animations/@idle_middle."""
+    out = dict(dm_world)
+    for side in ('L', 'R'):
+        hand_name = f'SK_{side}_Hand'
+        if hand_name not in out or hand_name not in ref_dm:
+            continue
+        xf = out[hand_name] @ np.linalg.inv(ref_dm[hand_name])
+        for name, mat in ref_dm.items():
+            low = name.lower()
+            if ('finger' in low or 'thumb' in low) and (
+                f'_{side.lower()}_' in low or (side == 'R' and low.startswith('sk_finger_'))
+            ):
+                out[name] = xf @ mat
+    return out
+
+
+def sample_first_loop(vm, clip, relaxed_ref=None):
+    """Sample one complete looping clip from first_animations_basic onto bare arms."""
+    natural = vm.duration(FIRST_MODEL, clip)
+    frames = max(2, round(natural * FPS) + 1)
+    times = np.linspace(0., natural, frames)
+    roll_state = {}
+    poses = []
+    for t in times:
+        dm = vm.dm_world(FIRST_MODEL, clip, float(t))
+        if relaxed_ref is not None:
+            dm = with_relaxed_fingers(dm, relaxed_ref)
+        poses.append(vm.pose_from_dm(dm, roll_state))
+    fade = vm.sequence_fade(FIRST_MODEL, clip)
+    if fade <= 0.:
+        fade = 0.2
+    return times, poses, natural, fade
+
+
+def build_body_delta_loop(vm, base_pose, base_world, ref_dm, clip, max_gain):
+    """Transfer centered eye-relative arm swing from player_animations onto base_pose via 2-bone IK."""
+    natural = vm.duration(BODY_MODEL, clip)
+    frames = max(2, round(natural * FPS) + 1)
+    times = np.linspace(0., natural, frames)
+    raw_samples = [vm.dm_world(BODY_MODEL, clip, float(t)) for t in times]
+
+    # Segment lengths on the calibrated native arm rig.
+    lengths = {}
+    for side in ('L', 'R'):
+        f_name = f'Bip01 {side} Forearm'
+        h_name = f'Bip01 {side} Hand'
+        l1 = float(norm(base_pose[f_name][1]))
+        l2 = float(norm(base_pose[h_name][1]))
+        lengths[side] = (l1, l2)
+
+    # Center each side's eye-relative wrist path around its own cycle mean so
+    # body-rig torso lean does not push the hands up into the first-person view.
+    mean_rel = {}
+    for side in ('L', 'R'):
+        dm_bone = f'SK_{side}_Wrist'
+        rels = np.array([raw[dm_bone][:3, 3] - raw['SK_Camera_Eyes'][:3, 3] for raw in raw_samples])
+        mean_rel[side] = rels.mean(axis=0)
+
+    def wrist_goals(raw, gain):
+        eye = raw['SK_Camera_Eyes'][:3, 3]
+        rot_gain = 0.45 * gain
+        goals, deltas = {}, {}
+        for side in ('L', 'R'):
+            dm_bone = f'SK_{side}_Wrist'
+            mw_hand = f'Bip01 {side} Hand'
+            dp_dm = (raw[dm_bone][:3, 3] - eye) - mean_rel[side]
+            dR_dm = raw[dm_bone][:3, :3] @ ref_dm[dm_bone][:3, :3].T
+            dR = mix_rot(np.eye(3), BASIS @ dR_dm @ BASIS.T, rot_gain)
+            pos = base_world[mw_hand][:3, 3] + gain * vm.scale * (BASIS @ dp_dm)
+            rot = dR @ base_world[mw_hand][:3, :3]
+            goals[side] = (rot, pos)
+            deltas[side] = dR
+        return goals, deltas
+
+    def feasible(gain):
+        for raw in raw_samples:
+            goals, _ = wrist_goals(raw, gain)
+            for side in ('L', 'R'):
+                l1, l2 = lengths[side]
+                shoulder = base_world[f'Bip01 {side} UpperArm'][:3, 3]
+                d = float(norm(goals[side][1] - shoulder))
+                if d < abs(l1 - l2) + 0.05 or d > l1 + l2 - 0.25:
+                    return False
+        return True
+
+    gain = next((float(g) for g in np.linspace(max_gain, 0., 201) if feasible(float(g))), 0.)
+
+    poses = []
+    for raw in raw_samples:
+        pose = {n: (R.copy(), t.copy()) for n, (R, t) in base_pose.items()}
+        goals, deltas = wrist_goals(raw, gain)
+        for side in ('L', 'R'):
+            cn = f'Bip01 {side} Clavicle'
+            un = f'Bip01 {side} UpperArm'
+            fn = f'Bip01 {side} Forearm'
+            hn = f'Bip01 {side} Hand'
+            l1, l2 = lengths[side]
+            shoulder = base_world[un][:3, 3]
+            target_rot, target_pos = goals[side]
+            delta = target_pos - shoulder
+            dist = float(norm(delta))
+            bounded = float(np.clip(dist, abs(l1 - l2) + 1e-5, l1 + l2 - 1e-5))
+            axis = unit(delta)
+            target_pos = shoulder + axis * bounded
+
+            pole = deltas[side] @ (base_world[fn][:3, 3] - shoulder)
+            pole_perp = pole - axis * np.dot(pole, axis)
+            if norm(pole_perp) < 1e-6:
+                pole_perp = base_world[fn][:3, 3] - shoulder
+                pole_perp = pole_perp - axis * np.dot(pole_perp, axis)
+            pole_dir = unit(pole_perp)
+            along = (l1 * l1 - l2 * l2 + bounded * bounded) / (2. * bounded)
+            elbow = shoulder + axis * along + pole_dir * np.sqrt(max(0., l1 * l1 - along * along))
+
+            upper = swing(base_world[fn][:3, 3] - shoulder, elbow - shoulder) @ base_world[un][:3, :3]
+            fore = swing(base_world[hn][:3, 3] - base_world[fn][:3, 3], target_pos - elbow) @ base_world[fn][:3, :3]
+
+            pose[un] = (base_world[cn][:3, :3].T @ upper, pose[un][1])
+            pose[fn] = (upper.T @ fore, pose[fn][1])
+            pose[hn] = (fore.T @ target_rot, pose[hn][1])
+        poses.append(pose)
+
+    # Guarantee an exact periodic wrap at loop stop.
+    poses[-1] = {n: (R.copy(), t.copy()) for n, (R, t) in poses[0].items()}
+    return times, poses, natural, 0.2, gain
+
+
+def emit_loop(vm, folder, group, model, clip, times, poses, natural, fade, gain=1.0):
+    vm.pending = [dict(
+        model=model,
+        clip=clip,
+        natural=float(natural),
+        loop=True,
+        fade_in=0.,
+        runtime_fade_in=0.,
+        loop_period=float(natural),
+        loop_lead_in=0.,
+        body_camera=None,
+        head_camera=None,
+        return_fade=0.,
+    )]
+    marks = [
+        (0., 'start'),
+        (0., 'loop start'),
+        (float(natural), 'loop stop'),
+        (float(natural), 'stop'),
+    ]
+    Viewmodel.write(vm, folder, group, [(0., times, poses)], marks)
+    Viewmodel.write_gait_blend_rules(folder, group, fade)
+    return dict(
+        model=model,
+        clip=clip,
+        duration=float(natural),
+        frames=len(times),
+        fade_in=float(fade),
+        gain=float(gain),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ('vpk-root', 'work-dir', 'skeleton', 'grip-animation', 'camera-contract', 'arms'):
+        parser.add_argument('--' + name, required=True, type=Path)
+    args = parser.parse_args()
+
+    vm = ObjectGrabImporter(
+        args.vpk_root, args.work_dir, args.skeleton, args.grip_animation,
+        camera_contract=args.camera_contract, native_eye_height=True,
+    )
+
+    folder = args.arms / 'Animations/brutal_fp'
+    manifest_path = args.arms / 'weapon-families-import.json'
+    manifest = json.loads(manifest_path.read_text())
+
+    groups = {}
+
+    ref_dm = vm.dm_world(BODY_MODEL, BODY_REF_CLIP, 0.)
+
+    idle_times, idle_poses, idle_dur, idle_fade = sample_first_loop(vm, '@idle01', relaxed_ref=ref_dm)
+    groups['idle'] = emit_loop(vm, folder, 'idle', FIRST_MODEL, '@idle01',
+                               idle_times, idle_poses, idle_dur, idle_fade)
+    groups['idlesneak'] = emit_loop(vm, folder, 'idlesneak', FIRST_MODEL, '@idle01',
+                                    idle_times, idle_poses, idle_dur, idle_fade)
+
+    sprint_times, sprint_poses, sprint_dur, sprint_fade = sample_first_loop(vm, '@Megasprint', relaxed_ref=ref_dm)
+    groups['brutal_sprint'] = emit_loop(vm, folder, 'brutal_sprint', FIRST_MODEL, '@Megasprint',
+                                        sprint_times, sprint_poses, sprint_dur, sprint_fade)
+
+    base_pose = idle_poses[0]
+    base_world = vm.fk(base_pose)
+
+    cache = {}
+    for group, clip, max_gain in LOCOMOTION_SPECS:
+        key = (clip, max_gain)
+        if key not in cache:
+            cache[key] = build_body_delta_loop(vm, base_pose, base_world, ref_dm, clip, max_gain)
+        times, poses, dur, fade, gain = cache[key]
+        groups[group] = emit_loop(vm, folder, group, BODY_MODEL, clip, times, poses, dur, fade, gain=gain)
+
+    outputs = {}
+    for group in groups:
+        for suffix in ('.kf', '.yaml'):
+            path = folder / (group + suffix)
+            rel = path.relative_to(args.arms).as_posix()
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            manifest['outputs'][rel] = digest
+            outputs[rel] = digest
+
+    manifest_path.write_text(json.dumps(manifest, indent=1) + '\n')
+    (args.arms / 'unarmed-import.json').write_text(json.dumps({
+        'converter': 'import_unarmed.py',
+        'derived_from_game_files': True,
+        'groups': groups,
+        'outputs': outputs,
+    }, indent=2) + '\n')
+
+
+if __name__ == '__main__':
+    main()

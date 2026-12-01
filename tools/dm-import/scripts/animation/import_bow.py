@@ -133,7 +133,14 @@ def main():
     shoot_length = vm.duration(MODEL, shoot_clip)
     release = vm.sequence_event_time(MODEL, shoot_clip, 2114, shoot_length * .14)
 
-    ready = vm.pose_from_dm(vm.dm_world(BASIC, 'anm_bow_idle', 0.))
+    # Equip: Dark Messiah's bow draw raises the bow, then settles into @walk_bow's
+    # forward-pointing ready stance (anm_bow_idle holds the bow static off-screen at
+    # hip level, while anm_bow_draw's final frame is still turned ~37 deg sideways).
+    # Using @walk_bow's pose as ready keeps the bow aimed forward, visible for both
+    # short and long bows, and seamless with walk*bow and unequip.
+    equip_length = vm.duration(BASIC, 'anm_bow_draw')
+    draw_times, draw_poses = clip_poses(vm, 'anm_bow_draw', 0., equip_length, model=BASIC)
+    ready = vm.pose_from_dm(vm.dm_world(BASIC, '@walk_bow', 0.))
     drawn = vm.pose_from_dm(vm.dm_world(MODEL, 'anm_bowattack_idle', 0.))
     shot_end = vm.pose_from_dm(vm.dm_world(MODEL, shoot_clip, shoot_length))
 
@@ -150,13 +157,10 @@ def main():
     def mark(label, at=None):
         marks.append((offset if at is None else at, label))
 
-    # Equip: Dark Messiah's bow draw brings it into the ready pose.
-    equip_length = vm.duration(BASIC, 'anm_bow_draw')
     mark('equip start')
     mark('equip attach', offset + equip_length * .4)
-    times, poses = clip_poses(vm, 'anm_bow_draw', 0., equip_length, model=BASIC)
-    add(times, poses, source('anm_bow_draw', equip_length, runtime_fade_in=.15, model=BASIC))
-    add(*blend(poses[-1], ready, .15), source('anm_bow_idle', .15, model=BASIC))
+    add(draw_times, draw_poses, source('anm_bow_draw', equip_length, runtime_fade_in=.15, model=BASIC))
+    add(*blend(draw_poses[-1], ready, .15), source('@walk_bow', .15, model=BASIC))
     mark('equip stop')
 
     def add_shot(phase, clip, duration, take_at, pull_at, full_at, nock_at=None):
@@ -187,13 +191,16 @@ def main():
 
     add_shot('shoot', draw_clip, draw_length, take, pull, full)
 
-    # Unequip: Dark Messiah's undraw.
+    # Unequip: start anm_bow_undraw once it passes @walk_bow's height so the bow
+    # lowers strictly downward from ready without popping up first.
     unequip_length = vm.duration(BASIC, 'anm_bow_undraw')
+    undraw_start = unequip_length * .30
+    undraw_span = unequip_length - undraw_start
     mark('unequip start')
-    mark('unequip detach', offset + unequip_length * .6)
-    times, poses = clip_poses(vm, 'anm_bow_undraw', 0., unequip_length, model=BASIC)
-    poses = ease_in(ready, times, poses, .1)
-    add(times, poses, source('anm_bow_undraw', unequip_length, model=BASIC))
+    mark('unequip detach', offset + undraw_span * .6)
+    times, poses = clip_poses(vm, 'anm_bow_undraw', undraw_start, unequip_length, model=BASIC)
+    poses = ease_in(ready, times, poses, .10)
+    add(times, poses, source('anm_bow_undraw', undraw_span, model=BASIC))
     mark('unequip stop')
 
     fast_clip = 'anm_bowattack_fastreload'
@@ -229,7 +236,14 @@ def main():
                         [(0., 'start'), (0., 'loop start'), (period, 'loop stop'), (period, 'stop')])
         report[group] = {k: v for k, v in vm.groups[folder.name][group].items() if k != 'segments'}
 
-    loop('idlebow', 'anm_bow_idle')
+    # Standing ready pose: hold @walk_bow's forward-pointing pose so idlebow
+    # matches equip stop, walk*bow, and unequip start cleanly.
+    idle_length = vm.duration(BASIC, 'anm_bow_idle')
+    idle_times, idle_poses = hold(ready, idle_length)
+    vm.pending = [source('@walk_bow', idle_length, loop=True, model=BASIC)]
+    Viewmodel.write(vm, folder, 'idlebow', [(0., idle_times, idle_poses)],
+                    [(0., 'start'), (0., 'loop start'), (float(idle_times[-1]), 'loop stop'), (float(idle_times[-1]), 'stop')])
+    report['idlebow'] = {k: v for k, v in vm.groups[folder.name]['idlebow'].items() if k != 'segments'}
     for direction in ('forward', 'back', 'left', 'right'):
         loop(f'walk{direction}bow', '@walk_bow')
         loop(f'run{direction}bow', '@run_bow')

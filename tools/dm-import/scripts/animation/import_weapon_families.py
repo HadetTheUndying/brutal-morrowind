@@ -21,14 +21,14 @@ from retarget_kf import cross, norm
 
 from import_viewmodel import BASIS, CAMERA_CARRIER, FPS, Viewmodel, frame, to4
 from retarget_contract import digit_chains
-from retarget_kf import quat_matrix
+from retarget_kf import matrix_quat, quat_matrix
 
 LEFT_WEAPON = 'Brutal Left Weapon'
 FAMILIES = {
     'staff': dict(folder='brutal_fp_staff', model='first_animations_staff', kind='staff',
                   item='items/weapons/staff_combat/staff_combat', right='RightHand_Staff', left=None,
                   idle='anm_staff_idle', walk='@walk_staff', run='@run_staff', sprint='@Megasprint_staff',
-                  draw='anm_staff_quickdraw', undraw='anm_staff_undraw', attack='anm_bigslash_staff',
+                  draw='anm_staff_draw', undraw='anm_staff_undraw', attack='anm_bigslash_staff',
                   kick='anm_staff_kick_', rush='anm_combo_staff_rush', fall=('anm_combo_staff_fall_in',
                   'anm_combo_staff_fall_idle', 'anm_combo_staff_fall_out'), parry='anm_parry_staff',
                   parry_break='anm_state_staff_parry_breaked', jump='staff', versus='anm_staff_versus',
@@ -38,7 +38,7 @@ FAMILIES = {
     'dagger': dict(folder='brutal_fp_dagger', model='first_animations_daggers', kind='daggers',
                    item='items/weapons/daggers/daggers', right='RightHand_Daggers', left='LeftHand_Daggers',
                    idle='anm_daggers_idle', walk='@walk_daggers', run='@run_daggers', sprint='@Megasprint_daggers',
-                   draw='anm_daggers_quickdraw', undraw='anm_daggers_undraw', attack='anm_bigslash_Daggers',
+                   draw='anm_daggers_draw', undraw='anm_daggers_undraw', attack='anm_bigslash_Daggers',
                    kick='anm_daggers_kick_', rush='anm_combo_daggers_rush', fall=('anm_combo_daggers_fall_in',
                    'anm_combo_daggers_fall_idle', 'anm_combo_daggers_fall_out'), parry='anm_parry_Daggers',
                    parry_break='anm_state_daggers_parry_breaked', jump='daggers', versus='anm_daggers_versus', chain={}),
@@ -133,6 +133,7 @@ class Family(Viewmodel):
                 rotation@[0, 1, 0], rotation@[1, 0, 0]).T
         if family == 'staff':
             self.staff_mount_offset = getattr(self, 'staff_mount_offset', STAFF_MOUNT_OFFSET)
+            self.staff_left_attachment = self.attachment('first_basic', 'LeftHand_Staff')
             self.prepare_staff()
         self.flips = {}
 
@@ -306,6 +307,23 @@ class Family(Viewmodel):
                     latest = max(latest, finish-before)
         return max(0., latest)
 
+    def staff_draw_left_weight(self, model, clip, time):
+        """Weight [0..1] for LeftHand_Staff attachment during anm_staff_draw (events 2180/2181)."""
+        if self.family != 'staff' or clip != 'anm_staff_draw':
+            return 0.
+        if not hasattr(self, '_staff_draw_handoffs'):
+            events = sorted((t, e) for e, t in self.sequence_events(model, clip) if e in (2180, 2181))
+            self._staff_draw_handoffs = events
+        # DM attaches staff to LeftHand_Staff on 2100 (left pull off back), then
+        # hands off on 2181 (RightHand_Staff) and 2180 (LeftHand_Staff).
+        w = 1.
+        half = 0.03
+        for event_t, code in self._staff_draw_handoffs:
+            target = 1. if code == 2180 else 0.
+            u = smooth((time - (event_t - half)) / (2. * half))
+            w = (1. - u) * w + u * target
+        return float(w)
+
     def finish_pose(self, pose, dm):
         model, clip, time = self.source_clip
         # @-prefixed locomotion and basic clips have no flips: the item stays at rest.
@@ -318,9 +336,29 @@ class Family(Viewmodel):
             pose[LEFT_WEAPON] = self.left_mount
             rotation, translation = pose.get('Weapon Bone', self.weapon_bone)
             pose['Weapon Bone'] = (rotation, translation+rotation@np.array([0., self.staff_mount_offset, 0.]))
+            left_w = self.staff_draw_left_weight(model, clip, time) if dm is not None else 0.
+            if left_w > 0.:
+                world = self.fk(pose)
+                r_hand = world['Bip01 R Hand']
+                wb_r = world['Weapon Bone']
+                dm_l = dm['SK_L_Hand']@self.staff_left_attachment
+                rot_l = BASIS@dm_l[:3, :3]@self.item_frame@frame(np.array([0., 1., 0.]), np.array([1., 0., 0.])).T
+                pos_l = self.to_mw(dm_l[:3, 3])+rot_l@np.array([0., self.staff_mount_offset, 0.])
+                qa, qb = np.asarray(matrix_quat(wb_r[:3, :3]), float), np.asarray(matrix_quat(rot_l), float)
+                if np.dot(qa, qb) < 0.:
+                    qb = -qb
+                dot = float(np.clip(np.dot(qa, qb), -1., 1.))
+                if dot > 0.999999:
+                    q = (1.-left_w)*qa+left_w*qb; q /= norm(q)
+                else:
+                    th = np.arccos(dot)
+                    q = (np.sin((1.-left_w)*th)*qa+np.sin(left_w*th)*qb)/np.sin(th)
+                rot_b = quat_matrix(q[[1, 2, 3, 0]])
+                pos_b = (1.-left_w)*wb_r[:3, 3]+left_w*pos_l
+                pose['Weapon Bone'] = (r_hand[:3, :3].T@rot_b, r_hand[:3, :3].T@(pos_b-r_hand[:3, 3]))
         if dm is not None:
             self.follow_source_fingers(pose, dm)
-            if self.family == 'staff':
+            if self.family == 'staff' and self.staff_draw_left_weight(model, clip, time) <= 0.:
                 self.fit_staff_fingers(pose, dm)
         return pose
 
@@ -328,6 +366,9 @@ class Family(Viewmodel):
         # Retarget error compares the original source hand anchor. The declared
         # along-shaft item offset is intentional and does not move that hand.
         if getattr(self, 'family', None) == 'staff' and 'Weapon Bone' in overrides:
+            model, clip, time = getattr(self, 'source_clip', (None, None, 0.))
+            if self.staff_draw_left_weight(model, clip, time) > 0.:
+                return 0.
             overrides = dict(overrides)
             rotation, translation = overrides['Weapon Bone']
             overrides['Weapon Bone'] = (rotation, translation-rotation@np.array([0., self.staff_mount_offset, 0.]))
@@ -379,6 +420,9 @@ class Family(Viewmodel):
         # SK_L_Hand is inside the source palm; SK_L_Wrist is the native Hand anchor.
         # First keep the source arm articulation, then place that whole arm at the
         # shaft. Solving only the wrist toward a contact offset creates an extra bend.
+        model, clip, time = getattr(self, 'source_clip', (None, None, 0.))
+        if clip == 'anm_staff_draw' and self.staff_draw_left_weight(model, clip, time) > 0.:
+            return pose
         weight = self.staff_grip_fit_weights(dm)['palm'] if weapon_grip else 0.
         world = self.fk(pose)
         along, _ = self.shaft_distance(dm)

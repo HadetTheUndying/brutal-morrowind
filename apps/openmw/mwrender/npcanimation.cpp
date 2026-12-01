@@ -3071,6 +3071,98 @@ namespace MWRender
             updateBounds(*this);
     }
 
+    float NpcAnimation::targetFirstPersonArmPitchFactor(float pitch) const
+    {
+        if (mBodyAwareness || mViewMode != VM_FirstPerson || useFullBodyFirstPerson()
+            || mPtr != MWMechanics::getPlayer() || !MWMechanics::brutalDmFirstPerson()
+            || mGroundFinisherPitch.has_value())
+            return 1.f;
+
+        const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        if (stats.isDead() || stats.getKnockedDown() || stats.mBrutalClinchActive
+            || stats.mBrutalCarryingObject || stats.mBrutalSlidePhase != 0 || stats.mBrutalSlideBlocked
+            || stats.mBrutalSlideBlend > 0.f
+            || (world->isSwimming(mPtr) && !world->isFlying(mPtr)))
+            return 1.f;
+
+        const auto isPassiveArmGroup = [](std::string_view group) {
+            if (group.empty())
+                return true;
+            for (std::string_view prefix : { "idle", "walk", "run", "sneak", "brutal_sprint", "jump", "turn", "torch" })
+                if (group.starts_with(prefix))
+                    return true;
+            return false;
+        };
+        const auto isBlockGroup = [](std::string_view group) {
+            return group == "brutal_block" || group.starts_with("brutal_blockhit");
+        };
+        const auto isEquipOrUnequip = [this](std::string_view group) {
+            if (group.empty())
+                return false;
+            const float t = getCurrentTime(group);
+            if (t < 0.f)
+                return false;
+            std::string prefix(group);
+            prefix += ": ";
+            const float eqStart = getTextKeyTime(prefix + "equip start");
+            const float eqStop = getTextKeyTime(prefix + "equip stop");
+            if (eqStart >= 0.f && eqStop >= eqStart && t >= eqStart && t <= eqStop)
+                return true;
+            const float unStart = getTextKeyTime(prefix + "unequip start");
+            const float unStop = getTextKeyTime(prefix + "unequip stop");
+            return unStart >= 0.f && unStop >= unStart && t >= unStart && t <= unStop;
+        };
+
+        const std::string_view right = getActiveGroup(BoneGroup_RightArm);
+        const std::string_view left = getActiveGroup(BoneGroup_LeftArm);
+        const std::string_view torso = getActiveGroup(BoneGroup_Torso);
+
+        // Dark Messiah viewmodel pitch attenuation (client.dll):
+        // FirstturnPitchParry = 0.8; FirstturnPitchParryShieldDown = 0.3, Up = 0.8.
+        if (isBlockGroup(right) || isBlockGroup(left) || isBlockGroup(torso))
+        {
+            if (mViewmodelSet == BrutalViewmodel_Shield)
+                return pitch > 0.f ? 0.3f : 0.8f;
+            return 0.8f;
+        }
+
+        const bool passiveOrEquip = (isPassiveArmGroup(right) || isEquipOrUnequip(right))
+            && (isPassiveArmGroup(left) || isEquipOrUnequip(left))
+            && (isPassiveArmGroup(torso) || isEquipOrUnequip(torso));
+        if (!passiveOrEquip)
+            return 1.f;
+
+        const auto drawState = stats.getDrawState();
+        if (drawState == MWMechanics::DrawState::Spell)
+            return 1.f;
+
+        if (drawState == MWMechanics::DrawState::Nothing)
+        {
+            // Dark Messiah FirstturnPitch = 0.4 keeps unarmed arms low and aligned
+            // beside the body/legs when looking down (even at 80-85 deg) instead of
+            // projecting forward above the crosshair.
+            return 0.4f;
+        }
+
+        if (mPtr.getClass().hasInventoryStore(mPtr))
+        {
+            const auto& inv = mPtr.getClass().getInventoryStore(mPtr);
+            const auto weapon = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
+            if (weapon == inv.end() || weapon->getType() != ESM::Weapon::sRecordId)
+                return 1.f; // Hand-to-hand fists or lockpick/probe aim directly at crosshair.
+            const int type = weapon->get<ESM::Weapon>()->mBase->mData.mType;
+            if (type == ESM::Weapon::MarksmanBow || type == ESM::Weapon::MarksmanCrossbow
+                || type == ESM::Weapon::MarksmanThrown)
+                return 1.f;
+        }
+
+        // Dark Messiah FirstturnPitch = 0.4 for armed melee passive stance and
+        // weapon draw/sheath: keeps hands, shield and hilt naturally beside the
+        // torso/legs when looking down without rising above the crosshair.
+        return 0.4f;
+    }
+
     osg::Vec3f NpcAnimation::runAnimation(float timepassed)
     {
         restoreTransientPose();
@@ -3120,9 +3212,14 @@ namespace MWRender
             if (useFullBodyFirstPerson())
             {
                 mSwimCameraPivotBlend = 0.f;
+                mArmPitchFactor = 1.f;
+                mArmPitchFactorInitialized = false;
                 mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
                 mFirstPersonNeckController->setRotationPivot(
                     osg::Vec3f(0.f, Settings::game().mFirstPersonBodyForward.get(), 124.f + mFirstPersonOffset.z()));
+                for (auto& ctrl : mFirstPersonArmPitchControllers)
+                    if (ctrl)
+                        ctrl->setEnabled(false);
             }
             else if (MWMechanics::brutalDmFirstPerson())
             {
@@ -3142,11 +3239,46 @@ namespace MWRender
                 if (const auto* pivot = dynamic_cast<const osg::MatrixTransform*>(getNode("Brutal Camera Pivot")))
                     mFirstPersonNeckController->setRotationPivot(pivot->getMatrix().getTrans());
                 mFirstPersonNeckController->setPivotTarget(getNode("Camera"), w);
+
+                const float pitch = mPtr.getRefData().getPosition().rot[0];
+                const float target = targetFirstPersonArmPitchFactor(pitch);
+                if (!mArmPitchFactorInitialized)
+                {
+                    mArmPitchFactor = target;
+                    mArmPitchFactorInitialized = true;
+                }
+                else
+                {
+                    // Dark Messiah player_interp_speedlock_first_pitch = 4.0/s; ramp up faster
+                    // toward 1.0 when entering an attack/aim action so strikes meet the crosshair.
+                    const float rate = target > mArmPitchFactor ? 8.f : 4.f;
+                    const float maxStep = std::max(0.f, timepassed) * rate;
+                    if (target > mArmPitchFactor)
+                        mArmPitchFactor = std::min(target, mArmPitchFactor + maxStep);
+                    else
+                        mArmPitchFactor = std::max(target, mArmPitchFactor - maxStep);
+                }
+                const float deltaPitch = -(1.f - mArmPitchFactor) * pitch;
+                const bool counterPitch = std::abs(deltaPitch) > 1e-4f;
+                const osg::Quat armUndo(deltaPitch, osg::Vec3f(-1, 0, 0));
+                for (auto& ctrl : mFirstPersonArmPitchControllers)
+                {
+                    if (!ctrl)
+                        continue;
+                    ctrl->setEnabled(counterPitch);
+                    if (counterPitch)
+                        ctrl->setRotate(armUndo);
+                }
             }
             else
             {
                 mSwimCameraPivotBlend = 0.f;
+                mArmPitchFactor = 1.f;
+                mArmPitchFactorInitialized = false;
                 mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
+                for (auto& ctrl : mFirstPersonArmPitchControllers)
+                    if (ctrl)
+                        ctrl->setEnabled(false);
             }
         }
 
@@ -4827,6 +4959,9 @@ namespace MWRender
         if (mBodyAwareness && !mShadowOnly)
             return;
         mFirstPersonNeckController = nullptr;
+        mFirstPersonArmPitchControllers = {};
+        mArmPitchFactor = 1.f;
+        mArmPitchFactorInitialized = false;
         WeaponAnimation::deleteControllers();
 
         if (mViewMode == VM_FirstPerson)
@@ -4846,6 +4981,27 @@ namespace MWRender
                             dynamic_cast<const osg::MatrixTransform*>(getNode("Brutal Camera Carrier")));
                     node->addUpdateCallback(mFirstPersonNeckController);
                     mActiveControllers.emplace_back(node, mFirstPersonNeckController);
+                    if (!useFullBodyFirstPerson() && !mBodyAwareness && mPtr == MWMechanics::getPlayer()
+                        && MWMechanics::brutalDmFirstPerson())
+                    {
+                        int idx = 0;
+                        for (const char* bone : { "bip01 l clavicle", "bip01 r clavicle" })
+                        {
+                            if (auto it = mNodeMap.find(bone); it != mNodeMap.end())
+                            {
+                                osg::MatrixTransform* clavicle = it->second.get();
+                                auto* ctrl = new RotateController(mObjectRoot.get());
+                                ctrl->setPivotProvider([this] {
+                                    return mFirstPersonNeckController ? mFirstPersonNeckController->getLastPostPivot()
+                                                                      : osg::Vec3f();
+                                });
+                                ctrl->setEnabled(false);
+                                clavicle->addUpdateCallback(ctrl);
+                                mActiveControllers.emplace_back(clavicle, ctrl);
+                                mFirstPersonArmPitchControllers[idx++] = ctrl;
+                            }
+                        }
+                    }
                 }
             }
         }

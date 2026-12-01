@@ -445,6 +445,10 @@ namespace MWRender
         void setRenderBin();
 
         osg::ref_ptr<RotateController> mFirstPersonNeckController;
+        std::array<osg::ref_ptr<RotateController>, 2> mFirstPersonArmPitchControllers;
+        float mArmPitchFactor = 1.f;
+        bool mArmPitchFactorInitialized = false;
+        float targetFirstPersonArmPitchFactor(float pitch) const;
         float mSwimCameraPivotBlend = 0.f;
 
         static bool isFemalePart(const ESM::BodyPart* bodypart);

@@ -688,13 +688,15 @@ def build(arms, body=None):
                  (recovery, 'recovery'), (duration, 'stop')])
         cursor += duration + .2
 
-    # Draw and sheathe: DM's draw brings the haft over the shoulder into the
-    # staff guard; the spear leaves that path for its own guard while it is
-    # still coming down. Sheathing lets go of the spear at once (detach key),
-    # so only the arms blend back into DM's sheathe.
-    drawn_at, drawn_end = marks['equip attach'] - DRAW_EARLY, marks['equip stop']
+    # Draw and sheathe: DM's full staff draw pulls the haft over the shoulder
+    # and twirls it into the final two-hand catch (~0.30 s before equip stop).
+    # Let that flourish play cleanly, then pivot straight from the catch into
+    # the forward spear guard instead of blending across the mid-draw spin.
+    drawn_end = marks['equip stop']
+    drawn_at = max(marks['equip attach'] - DRAW_EARLY, drawn_end - .30)
     section(drawn_at, drawn_end - drawn_at,
-            lambda e, mix=Mix(): mix(at(drawn_at + e), guard_local, ease(e / (drawn_end - drawn_at))), 'equip', [])
+            lambda e, mix=Mix(dip=(0., 6., -4.), follow_elbows=True):
+                mix(at(drawn_at + e), guard_local, ease(e / (drawn_end - drawn_at))), 'equip', [])
     sheathe, sheathe_to = marks['unequip start'], marks['unequip detach'] + .25
     section(sheathe, sheathe_to - sheathe,
             lambda e, mix=Mix(held=False): mix(guard_local, at(sheathe + e), ease(e / (sheathe_to - sheathe))),

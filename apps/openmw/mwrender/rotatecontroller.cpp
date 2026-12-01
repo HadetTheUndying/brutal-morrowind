@@ -48,17 +48,21 @@ namespace MWRender
 
         osg::Quat worldOrientInverse = worldOrient.inverse();
 
+        osg::Vec3f postPivot;
+        osg::Matrixf parentWorld;
+        bool hasParentWorld = false;
         if (mUseRotationPivot && !nodepaths.empty())
         {
             // First-person upper limbs aim about the stable eye rather than the
             // neck behind it, so looking up cannot swing the hands through the camera.
-            const osg::Matrixf parentWorld = osg::Matrixf::inverse(matrix) * worldMat;
+            parentWorld = osg::Matrixf::inverse(matrix) * worldMat;
+            hasParentWorld = true;
             // The carrier is an animated ancestor, so its callback has already run.
             // Its body/head translation remains outside the view-pitch rotation.
-            osg::Vec3f pivot = mRotationPivot;
+            osg::Vec3f pivot = mPivotProvider ? mPivotProvider() : mRotationPivot;
             if (mRotationCarrier)
                 pivot += mRotationCarrier->getMatrix().getTrans();
-            osg::Vec3f postPivot = pivot;
+            postPivot = pivot;
             if (mPivotTargetBlend > 0.f)
             {
                 osg::ref_ptr<const osg::Node> target;
@@ -96,7 +100,10 @@ namespace MWRender
             matrix.setRotate(orient);
         }
         const osg::Vec3f offset = mOffsetProvider ? mOffset + mOffsetProvider() : mOffset;
-        matrix.setTrans(matrix.getTrans() + worldOrientInverse * offset);
+        const osg::Vec3f localDelta = worldOrientInverse * offset;
+        matrix.setTrans(matrix.getTrans() + localDelta);
+        if (hasParentWorld)
+            mLastPostPivot = postPivot + osg::Matrixf::transform3x3(localDelta, parentWorld);
 
         node->setMatrix(matrix);
 
