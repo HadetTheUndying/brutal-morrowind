@@ -243,7 +243,15 @@ end
 
 local function updateBlock()
     if not hasShieldBlock or not setShieldBlock then return end
-    local held = (settings.get('activeBlockEnabled') or settings.get('parryEnabled')) and not I.UI.getMode() and not clinching() and not carrying() and input.isMouseButtonPressed(C.blockButton)
+    local request = settings.get('activeBlockEnabled') or settings.get('parryEnabled')
+    if not request and settings.get('firstPersonAnimations')=='darkMessiah'
+        and types.Actor.getStance(self)==types.Actor.STANCE.Weapon then
+        local weapon=types.Actor.getEquipment(self,types.Actor.EQUIPMENT_SLOT.CarriedRight)
+        request=weapon and types.Weapon.objectIsInstance(weapon)
+            and types.Weapon.record(weapon).type==types.Weapon.TYPE.MarksmanBow
+    end
+    -- For a bow this requests draw cancellation, even when melee guards are disabled.
+    local held = not not request and not I.UI.getMode() and not clinching() and not carrying() and input.isMouseButtonPressed(C.blockButton)
     -- Send changes only; the native controller decides whether the shield can rise.
     if held ~= blockHeld then
         blockHeld = held

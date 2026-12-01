@@ -2115,7 +2115,12 @@ namespace MWRender
                     for (const auto* to : {"idle*", "walk*", "run*"})
                         overrides.push_back({from, "", to, "", .22f, "sineInOut", false});
             else
+            {
                 overrides.push_back({"brutal_ground_finisher*", "", "*", "", .20f, "sineOut", false});
+                // A cancelled bow has no release/follow-through to return the
+                // arms to ready. Fade that return locally in either smooth mode.
+                overrides.push_back({"bowandarrow", "", "idlebow", "", .15f, "sineOut", false});
+            }
             if (pairedSprintArms)
             {
                 // Blend the free arm back onto the grip when the player stops sprinting.

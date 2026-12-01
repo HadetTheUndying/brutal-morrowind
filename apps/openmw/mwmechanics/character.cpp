@@ -2810,9 +2810,31 @@ namespace MWMechanics
             && updateBrutalWeaponWipe(MWBase::Environment::get().getWorld()->getPlayer().takeWeaponWipeRequest()))
             return false;
 
-        // Source's Use timestamp belongs to the input, not the currently
-        // playing attack/parry layer. A guard may cancel a windup without
-        // resetting the age of the still-held attack button.
+        auto& inputStats = mPtr.getClass().getCreatureStats(mPtr);
+        if (mPtr == getPlayer())
+        {
+            // Read the controls rather than our masked attack state: cancellation
+            // must survive both a held button and a controller/settings refresh.
+            const auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(mPtr);
+            const bool heldUse = controls ? controls->mUse != AttackType::NoAttack : inputStats.getAttackingOrSpell();
+            if (!heldUse)
+                mBrutalAttackCancelled = false;
+            const bool freshBlock = inputStats.mBrutalBlockRequested && !mBrutalCancelBlockHeld;
+            mBrutalCancelBlockHeld = inputStats.mBrutalBlockRequested;
+            if (freshBlock && brutalDmFirstPerson() && mWeaponType == ESM::Weapon::MarksmanBow
+                && inputStats.getDrawState() == DrawState::Weapon && !inputStats.isDead() && !inputStats.isParalyzed()
+                && mUpperBodyState >= UpperBodyState::WeaponEquipped
+                && mUpperBodyState <= UpperBodyState::AttackEnd && !mCastingScriptedSpell
+                && (mUpperBodyState > UpperBodyState::WeaponEquipped || inputStats.getAttackingOrSpell())
+                && !mGroundFinisher && mBackstab.mPhase == BrutalBackstabPhase::None
+                && mBrutalCombo == BrutalCombo::None && !isScriptedAnimPlaying())
+            {
+                cancelBrutalAttackForBlock();
+                return false;
+            }
+        }
+        // The normal guard-attack keeps the input's age. A cancelled attack is
+        // masked until Use is released, so it cannot charge again under the guard.
         const bool use = getAttackingOrSpell();
         const bool freshPress = use && !mBrutalUseButton;
         mBrutalUseHeld = use && mBrutalUseButton
@@ -3140,7 +3162,7 @@ namespace MWMechanics
             mAnimation->disable("brutal_block");
             mBrutalBlock = BrutalBlock::None;
         }
-        if (brutalFastAvailable())
+        if (brutalChargedAvailable())
             brutalGuardAttack();
         // Dark Messiah attacks straight out of the sword parry (Parry_Idle + attack); the
         // held guard rises again once the swing is over.
@@ -6542,28 +6564,12 @@ namespace MWMechanics
             || mUpperBodyState == UpperBodyState::AttackRelease || mUpperBodyState == UpperBodyState::AttackEnd;
         const bool wallRecovery = mUpperBodyState == UpperBodyState::AttackEnd
             && mBrutalFast == BrutalFast::None && mAttackStrength < 0.f;
-        if (wanted && brutalFastAvailable() && attacking && !wallRecovery && !mBrutalGuardCharge)
+        if (wanted && brutalChargedAvailable() && attacking && !wallRecovery && !mBrutalGuardCharge)
         {
             // Source replaces even an in-flight attack with parry immediately.
             // Already delivered hits remain; fading attack layers must not emit
             // any further hit, offhand strike or queued continuation.
-            mAnimation->disable(mCurrentWeapon);
-            mUpperBodyState = UpperBodyState::WeaponEquipped;
-            mReadyToHit = false;
-            mAttackStrength = -1.f;
-            mBrutalFast = BrutalFast::None;
-            mBrutalFastQueued = false;
-            mBrutalFastIndex = 0;
-            mBrutalFastHeld = 0.f;
-            resetBrutalFastContinuation();
-            mBrutalChargedHold = false;
-            mBrutalGuardPress = false;
-            mBrutalGuardHeld = 0.f;
-            mBrutalOffhandType = -1;
-            mAttackSuccess = false;
-            mAttackVictim = MWWorld::Ptr();
-            mBrutalNeutralAttack = false;
-            stats.mBrutalSlashRight = false;
+            cancelBrutalAttackForBlock();
         }
 
         const bool matchGuardPhase
@@ -6668,6 +6674,37 @@ namespace MWMechanics
         stats.mBrutalBlockImpact = false;
         stats.mBrutalBlockRaised = raised;
         stats.mBrutalParry = raised && !hasShield;
+    }
+
+    void CharacterController::cancelBrutalAttackForBlock()
+    {
+        mAnimation->disable(mCurrentWeapon);
+        if (mWeaponType == ESM::Weapon::MarksmanBow)
+            mAnimation->detachArrow();
+        const auto* controls = MWBase::Environment::get().getLuaManager()->getActorControls(mPtr);
+        // A release may already have preceded the block. In that case the next
+        // press is fresh immediately, without demanding an extra release frame.
+        mBrutalAttackCancelled = controls ? controls->mUse != AttackType::NoAttack
+                                         : mPtr.getClass().getCreatureStats(mPtr).getAttackingOrSpell();
+        mUpperBodyState = UpperBodyState::WeaponEquipped;
+        mReadyToHit = false;
+        mAttackStrength = -1.f;
+        mBrutalFast = BrutalFast::None;
+        mBrutalFastQueued = false;
+        mBrutalFastIndex = 0;
+        mBrutalFastHeld = 0.f;
+        resetBrutalFastContinuation();
+        mBrutalChargedHold = mBrutalGuardCharge = false;
+        mBrutalGuardPress = false;
+        mBrutalGuardHeld = 0.f;
+        mBrutalOffhandType = -1;
+        mBrutalBowRepeatUntil = -1.;
+        mBrutalBowRepeatQueued = mBrutalBowFastDraw = false;
+        mAttackSuccess = false;
+        mAttackVictim = {};
+        mBrutalNeutralAttack = false;
+        mResetIdleOnAttackEnd = false;
+        mPtr.getClass().getCreatureStats(mPtr).mBrutalSlashRight = false;
     }
 
     void CharacterController::updateBrutalWounded()
@@ -7125,7 +7162,7 @@ namespace MWMechanics
     bool CharacterController::getAttackingOrSpell() const
     {
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
-        return stats.getAttackingOrSpell() && !stats.mBrutalClinchActive
+        return stats.getAttackingOrSpell() && (!mBrutalAttackCancelled || mCastingScriptedSpell) && !stats.mBrutalClinchActive
             && stats.mBrutalClinchOpponent.ptrOrEmpty().isEmpty() && !stats.mBrutalClinchReleaseUse;
     }
 

@@ -275,6 +275,8 @@ namespace MWMechanics
         bool mBrutalGuardCharge = false;
         bool mBrutalUseButton = false;
         float mBrutalUseHeld = 0.f;
+        bool mBrutalAttackCancelled = false; // Wait for Use up after a block cancellation.
+        bool mBrutalCancelBlockHeld = false;
         std::uint64_t mBrutalAcceptedStrikes = 0;
         float mBrutalFallPeakZ{ 0.f };
         bool mBrutalFallReleased{ false }; // A short tap still finishes the minimum raise.
@@ -504,6 +506,7 @@ namespace MWMechanics
         void cancelBrutalSlide();
         void cancelBrutalCombo();
         bool brutalChargedAvailable() const;
+        void cancelBrutalAttackForBlock();
         bool brutalFastAvailable() const;
         void chooseBrutalChargedAttack();
         bool brutalActiveKey(const std::string& key) const;

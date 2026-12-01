@@ -405,6 +405,25 @@ before touching an actor whose cell may already have been destroyed.
 Implementation: [combo state and events](../apps/openmw/mwmechanics/character.cpp)
 and [movement integration](../apps/openmw/mwphysics/movementsolver.cpp).
 
+## Cancelling an attack with block
+
+In Dark Messiah mode, raising the melee guard cancels an ordinary windup,
+released swing or follow-through independently of the fast-chain option.
+Pending hits, offhand strikes and queued attacks are discarded. Already
+delivered damage and its fatigue/adrenaline cost remain in effect. Wall-bounce
+recovery and paired or scripted actions keep their existing interruption rules.
+
+The cancelled Attack press stays suppressed until Use is released. Continuing
+to hold it, including after lowering the guard or refreshing combat settings,
+cannot start another charge. A fresh press can attack again; charged attacks
+from an already raised guard retain their existing behavior.
+
+Right-clicking a drawn bow lowers it without firing or consuming its attached
+arrow, and clears any buffered repeat shot. An arrow already released remains
+in the world. Bow cancellation also works with melee guard options disabled.
+The existing ready pose fades in locally in either animation-smoothing mode;
+no new import is required. Classic arm mode retains its original behavior.
+
 ## Weapon-clinch entry and camera
 
 The arms, item-grip animation and camera motion start together at contact while
