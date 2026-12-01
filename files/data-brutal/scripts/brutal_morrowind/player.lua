@@ -102,20 +102,29 @@ local function tryKick()
     cooldown, windup, lastResult = C.cooldown, C.windup, 'windup'
     self:sendEvent('BreakInvisibility', {})
     local kickGroup = 'brutal_kick'
+    local kickMask = animation.BLEND_MASK.All
     local weapon = types.Actor.getEquipment(self)[types.Actor.EQUIPMENT_SLOT.CarriedRight]
     if types.Actor.getStance(self)==types.Actor.STANCE.Weapon and weapon and types.Weapon.objectIsInstance(weapon) then
         local t, W = types.Weapon.record(weapon).type, types.Weapon.TYPE
         if (t==W.ShortBladeOneHand or t==W.LongBladeOneHand or t==W.BluntOneHand or t==W.AxeOneHand
             or t==W.BluntTwoWide or t==W.SpearTwoWide)
             and animation.hasGroup(self,'brutal_kick1h') then kickGroup='brutal_kick1h' end
-        -- Dark Messiah has two kick heights: medium, and low when the view is pitched down.
-        if kickGroup=='brutal_kick1h' and camera.getPitch() >= C.lowKickPitch
-            and animation.hasGroup(self,'brutal_kick1h_low') then kickGroup='brutal_kick1h_low' end
     end
+    if kickGroup=='brutal_kick' and settings.get('firstPersonAnimations')=='darkMessiah'
+        and camera.getMode()==camera.MODE.FirstPerson and animation.hasGroup(self,'brutal_kick1h') then
+        -- Reuse the authored body/camera kick, keeping the current arm pose.
+        -- The old generic kick has neither the viewmodel eye carrier nor
+        -- the matching body pose, which exposes the top of the raised leg.
+        kickGroup='brutal_kick1h'
+        kickMask=animation.BLEND_MASK.LowerBody + animation.BLEND_MASK.Torso
+    end
+    -- Dark Messiah has two kick heights: medium, and low when the view is pitched down.
+    if kickGroup=='brutal_kick1h' and camera.getPitch() >= C.lowKickPitch
+        and animation.hasGroup(self,'brutal_kick1h_low') then kickGroup='brutal_kick1h_low' end
     if animation.hasGroup(self, kickGroup) then
         activeKick, activeKickSpeed = kickGroup, 1 / kickTimeScale()
         I.AnimationController.playBlendedAnimation(kickGroup, {
-            priority = animation.PRIORITY.Scripted, blendMask = animation.BLEND_MASK.All,
+            priority = animation.PRIORITY.Scripted, blendMask = kickMask,
             startPoint = 0, speed = activeKickSpeed, autoDisable = true, loops = 0,
         })
     end

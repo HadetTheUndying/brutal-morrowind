@@ -188,6 +188,19 @@ reaction does not mark them as charged weapon blows. Weakness still forbids
 a new reaction even for a tagged special contact.
 Reaction state is transient and resets on loading a save.
 
+## First-person kick pose
+
+In Dark Messiah mode, kicks without a weapon-specific arm animation reuse the
+one-handed kick's body and camera tracks. The animation mask includes only the
+legs and torso, so lowered hands, fists, spell hands and other weapon stances
+keep their own arm pose. Looking down selects the existing low kick. The
+generic clip remains the fallback outside this mode or when the imported
+one-handed clip is unavailable.
+
+The shared clip includes its existing return tail; a second kick waits for that
+tail to finish. Contact stays at 0.375 seconds, with unchanged damage, fatigue
+cost and physical impulse. This uses recipe 38 assets without a reimport.
+
 ## Lethal ordinary kicks
 
 A normal kick carries its forward/lift velocity with the health hit. The native
