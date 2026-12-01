@@ -2875,7 +2875,7 @@ namespace MWMechanics
             mBrutalComboRelease = false;
 
         // Dark Messiah combos replace the swing that starts while sprinting or airborne.
-        if (!sliding && !mPtr.getClass().getCreatureStats(mPtr).mBrutalSlideAttack && updateBrutalCombo())
+        if (!sliding && !mPtr.getClass().getCreatureStats(mPtr).mBrutalSlideAttack && updateBrutalCombo(freshPress))
             return false;
 
         const auto world = MWBase::Environment::get().getWorld();
@@ -5517,7 +5517,7 @@ namespace MWMechanics
         }
     }
 
-    bool CharacterController::updateBrutalCombo()
+    bool CharacterController::updateBrutalCombo(bool freshPress)
     {
         if (mPtr != getPlayer() || !Settings::game().mDarkMessiahComboAttacks || !brutalDmFirstPerson() || !mAnimation)
         {
@@ -5540,7 +5540,7 @@ namespace MWMechanics
             && equipped != inventory.end() && *equipped == mWeapon
             && !stats.isDead() && !swimming && !world->isFlying(mPtr)
             && (mHitState == CharState_None || mHitState == CharState_Block);
-        if (mBrutalCombo != BrutalCombo::None && !armed)
+        if ((mBrutalCombo != BrutalCombo::None || mBrutalFallPreview) && !armed)
         {
             cancelBrutalCombo();
             return false;
@@ -5558,7 +5558,10 @@ namespace MWMechanics
                     return true; // A held combo input cannot start an ordinary windup either.
                 if (!armed || mBrutalComboRelease || isBrutalShieldBlocking()
                     || mAnimation->isPlaying("brutal_kick1h") || mAnimation->isPlaying("brutal_kick1h_low"))
+                {
+                    cancelBrutalCombo();
                     return false;
+                }
                 // Airborne heavy windups (including a charge begun on the
                 // ground) enter the falling attack before considering a rush.
                 // Grounded sprint clicks keep the ordinary fast-attack path.
@@ -5567,26 +5570,55 @@ namespace MWMechanics
                 // still-grounded sample cannot be mistaken for a landing.
                 if (!onGround && mAnimation->hasAnimation(fall))
                 {
-                    const bool charging = mUpperBodyState == UpperBodyState::AttackWindUp
-                        || mBrutalFast == BrutalFast::Transition || mBrutalFast == BrutalFast::TransitionHold;
-                    const bool charged = mBrutalChargedHold
-                        || (charging && mBrutalUseHeld >= (isBrutalDaggerSet() ? .18f : .36f));
-                    if (!charging || !charged || (!getAttackingOrSpell() && !mBrutalChargedHold))
-                        return false;
                     if (paired && !mAnimation->activeSourceHasTextKey(
                                       "brutal_fallattack: start", "brutal_fallattack: brutal paired grip"))
                         return false;
+                    const bool charging = mUpperBodyState == UpperBodyState::AttackWindUp
+                        || mBrutalFast == BrutalFast::Transition || mBrutalFast == BrutalFast::TransitionHold;
+                    // Show the airborne preparation from the first press, while
+                    // the ordinary windup underneath still decides click strength
+                    // and direction. It cannot hit until heavy input is accepted.
+                    // A short release drops this layer and follows the normal
+                    // quick attack path; no falling hit or cost is synthesized.
+                    if (freshPress && mUpperBodyState == UpperBodyState::WeaponEquipped
+                        && mBrutalFast == BrutalFast::None && !stats.mBrutalBlockRequested)
+                    {
+                        playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, false, 1.f,
+                            "start", "loop start", 0.f, 0);
+                        mBrutalFallPreview = true;
+                    }
+                    const bool charged = mBrutalChargedHold
+                        || (charging && mBrutalUseHeld >= (isBrutalDaggerSet() ? .18f : .36f));
+                    if (!charging || !charged || (!getAttackingOrSpell() && !mBrutalChargedHold))
+                    {
+                        if (mBrutalFallPreview && !getAttackingOrSpell())
+                            cancelBrutalCombo();
+                        return false;
+                    }
                     MWRender::Animation::ScopedDeferActiveGroupReset defer(*mAnimation);
                     prepareBrutalCombo();
                     // Falling_Attack_In_Sword: attacking in the air raises the weapon over the head.
-                    playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, false, 1.f, "start",
-                        "loop start", 0.f, 0);
                     mBrutalCombo = BrutalCombo::FallRaise;
+                    if (!mBrutalFallPreview)
+                        playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, false, 1.f, "start",
+                            "loop start", 0.f, 0);
+                    else if (!mAnimation->isPlaying(fall))
+                    {
+                        playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, false, 1.f,
+                            "loop start", "loop stop", 0.f, std::numeric_limits<uint32_t>::max());
+                        mBrutalCombo = BrutalCombo::FallHold;
+                    }
+                    // Continue the preview clock rather than replaying its raise.
+                    mBrutalFallPreview = false;
                     mBrutalFallPeakZ = z;
                     mBrutalFallReleased = !getAttackingOrSpell();
                 }
                 else
+                {
+                    if (mBrutalFallPreview)
+                        cancelBrutalCombo();
                     return false;
+                }
                 mBrutalComboRelease = true;
                 world->breakInvisibility(mPtr);
                 return true;
@@ -6179,6 +6211,8 @@ namespace MWMechanics
         // its controller. Do not recreate NPC data during that teardown.
         if (mPtr == getPlayer() && mPtr.getRefData().getCustomData())
             mPtr.getClass().getCreatureStats(mPtr).mBrutalRushing = false;
+        if (std::exchange(mBrutalFallPreview, false) && mAnimation)
+            mAnimation->disable("brutal_fallattack");
         if (mBrutalCombo == BrutalCombo::None)
             return;
         if (mAnimation)
@@ -6678,6 +6712,8 @@ namespace MWMechanics
 
     void CharacterController::cancelBrutalAttackForBlock()
     {
+        if (mBrutalFallPreview)
+            cancelBrutalCombo();
         mAnimation->disable(mCurrentWeapon);
         if (mWeaponType == ESM::Weapon::MarksmanBow)
             mAnimation->detachArrow();

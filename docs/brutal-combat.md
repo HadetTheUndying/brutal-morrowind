@@ -355,6 +355,13 @@ started on the ground can transition into the falling attack when the player
 jumps. Airborne heavy attacks take priority over a ground rush; a light airborne
 click keeps its ordinary attack too.
 
+A fresh attack pressed in the air shows the falling preparation immediately,
+instead of first showing a directional ground windup. This preparation alone
+does not commit a heavy attack: a short release still takes the ordinary quick
+attack path. Once the hold threshold is reached, the falling attack continues
+the same preparation clock without restarting it. Landing before that threshold,
+blocking, changing animations or unequipping removes the preview.
+
 A jump request alone does not start the airborne clip: the player must have
 actually left the floor. Holding Attack through landing returns to the captured
 ordinary charged stance without striking. Releasing in the air commits the

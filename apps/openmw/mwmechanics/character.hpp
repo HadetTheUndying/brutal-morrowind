@@ -280,6 +280,7 @@ namespace MWMechanics
         std::uint64_t mBrutalAcceptedStrikes = 0;
         float mBrutalFallPeakZ{ 0.f };
         bool mBrutalFallReleased{ false }; // A short tap still finishes the minimum raise.
+        bool mBrutalFallPreview = false; // Airborne preparation before the quick/heavy decision.
         float mBrutalSlideAge{ 0.f };
         float mBrutalSlideExitAge{ 0.f };
         float mBrutalSlideTravelTime{ 0.f };
@@ -498,7 +499,7 @@ namespace MWMechanics
         ESM::RefNum getWeaponWipeItem() const;
         bool updateBrutalWeaponWipe(bool requested);
         void cancelBrutalWeaponWipe();
-        bool updateBrutalCombo();
+        bool updateBrutalCombo(bool freshPress);
         void prepareBrutalCombo();
         bool startBrutalRush();
         void updateBrutalRushMotion(float from, float to);
