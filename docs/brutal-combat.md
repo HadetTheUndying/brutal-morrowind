@@ -197,6 +197,12 @@ keep their own arm pose. Looking down selects the existing low kick. The
 generic clip remains the fallback outside this mode or when the imported
 one-handed clip is unavailable.
 
+With smooth animation transitions enabled, the visible body's entry into a
+kick blends on the kick's animation clock. During finisher slow motion the
+kick still runs at real-time speed; a world-time body fade would outlast the
+kick and leave the boot near the floor. Other body transitions keep their
+existing clocks, and disabling smoothing retains the authored kick pose.
+
 The shared clip includes its existing return tail; a second kick waits for that
 tail to finish. Contact stays at 0.375 seconds, with unchanged damage, fatigue
 cost and physical impulse. This uses recipe 38 assets without a reimport.

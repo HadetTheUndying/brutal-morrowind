@@ -2140,6 +2140,14 @@ namespace MWRender
             for (const auto* from : { "idle*", "walk*", "run*", "brutal_sprint*" })
                 for (const auto* to : { "idle*", "walk*", "run*", "brutal_sprint*" })
                     gait.push_back({ from, "", to, "", .22f, "sineInOut", false });
+            if (base)
+            {
+                // Kicks keep real-time speed during finisher slow motion. Their
+                // visible legs must blend on that same clip clock: a .25-second
+                // world-time fade otherwise outlasts the entire accelerated kick.
+                for (const auto* kick : { "brutal_kick", "brutal_kick1h*" })
+                    gait.push_back({ "*", "", kick, "", .25f, "sineOut", true });
+            }
             osg::ref_ptr<SceneUtil::AnimBlendRules> rules
                 = new SceneUtil::AnimBlendRules(*crouch, osg::CopyOp::SHALLOW_COPY);
             rules->addOverrideRules(SceneUtil::AnimBlendRules(gait));
