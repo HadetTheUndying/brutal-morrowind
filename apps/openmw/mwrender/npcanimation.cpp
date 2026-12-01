@@ -4616,7 +4616,8 @@ namespace MWRender
             if (type == ESM::PRT_Head || type == ESM::PRT_Hair || (type == ESM::PRT_Neck && !mPlayerDeathView))
                 return false;
         }
-        if (!mShadowOnly && !mPlayerDeathView && (Settings::game().mFirstPersonFullBody || MWMechanics::brutalDmFirstPerson())
+        if (mViewMode == VM_FirstPerson && !mShadowOnly && !mPlayerDeathView
+            && (Settings::game().mFirstPersonFullBody || MWMechanics::brutalDmFirstPerson())
             && mPtr == MWMechanics::getPlayer() && (type == ESM::PRT_LPauldron || type == ESM::PRT_RPauldron))
             return false;
         if (priority <= mPartPriorities[type])
