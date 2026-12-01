@@ -3406,14 +3406,18 @@ namespace MWMechanics
                         }
 
                         // else if (mPtr != getPlayer()) use mAttackType set by AiCombat
-                        // Dark Messiah's leftward strafe selects source _R, while
-                        // rightward/stationary swings retain source _L. Capture it
+                        // Default mapping keeps Brutal Morrowind's established left->source _R,
+                        // right/stationary->source _L convention; mBrutalSwapSideAttacks swaps
+                        // left/right to match Dark Messiah (left->_L, right->_R). Capture it
                         // once: changing direction during a held windup cannot splice
                         // into the opposite release or reverse its hit metadata.
+                        const float sideMove = cls.getMovementSettings(mPtr).mPosition[0];
+                        const bool selectSlashRight = Settings::game().mBrutalSwapSideAttacks
+                            ? sideMove > .1f : sideMove < -.1f;
                         stats.mBrutalSlashRight = mPtr == getPlayer()
                             && (mCurrentWeapon == "weapononehand" || usesBrutalPairedWeapon())
                             && !stats.mBrutalSlideAttack && mAttackType == "slash"
-                            && cls.getMovementSettings(mPtr).mPosition[0] < -.1f
+                            && selectSlashRight
                             && mAnimation->activeSourceHasTextKey(
                                 mCurrentWeapon + ": slash start", mCurrentWeapon + ": slashright start")
                             && mAnimation->getTextKeyTime(mCurrentWeapon + ": slashright start") >= 0.f
@@ -5727,7 +5731,9 @@ namespace MWMechanics
             stats.mBrutalSlashRight = lateral;
             return;
         }
-        stats.mBrutalSlashRight = mAttackType == "slash" && move[0] < -.1f
+        const bool selectSlashRight = Settings::game().mBrutalSwapSideAttacks
+            ? move[0] > .1f : move[0] < -.1f;
+        stats.mBrutalSlashRight = mAttackType == "slash" && selectSlashRight
             && brutalActiveKey("slashright start");
     }
 
@@ -5802,7 +5808,8 @@ namespace MWMechanics
         const auto* move = mPtr.getClass().getMovementSettings(mPtr).mPosition;
         if (std::abs(move[0]) <= std::abs(move[1]) + .2f)
             return 0;
-        return move[0] < 0.f ? -1 : 1;
+        const int side = move[0] < 0.f ? -1 : 1;
+        return Settings::game().mBrutalSwapSideAttacks ? -side : side;
     }
 
     void CharacterController::startBrutalFastNext()

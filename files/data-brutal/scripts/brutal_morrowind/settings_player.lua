@@ -16,6 +16,7 @@ local native={
     npcStagger='npcStagger',woundedNpcs='woundedNpcs',npcFlee='npcFlee',npcWeaponPickup='npcWeaponPickup',hitRecovery='hitRecovery',staminaEnabled='stamina',
     wallBounceEnabled='wallBounce',clinchEnabled='clinch',dismemberment='dismemberment',
     slideEnabled='slide',combatSounds='combatSounds',heroVoice='heroVoice',fastAttacksEnabled='fastAttacks',
+    swapSideAttacks='swapSideAttacks',
     bloodEffects='bloodEffects',sparkEffects='sparkEffects',kickAlwaysRagdoll='kickAlwaysRagdoll',
     groundFinisherEnabled='groundFinisher',backstabEnabled='backstab',
     deathSceneEnabled='playerDeathScene',damageFlash='damageFlash',lowHealthVignette='lowHealthVignette',

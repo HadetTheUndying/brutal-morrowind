@@ -33,6 +33,7 @@ local DEFAULTS={
     clinchEnabled=true,
     attackCombosEnabled=true,
     fastAttacksEnabled=true,
+    swapSideAttacks=false,
     wallBounceEnabled=true,
     npcAiTweaks=true,
     npcStagger=true,
@@ -72,7 +73,7 @@ local DEFAULTS={
 local DARK_MESSIAH_KEYS={'firstPersonBody','cameraMotionMovement','dualWieldEnabled','meleeGeometry','dismemberment',
     'kickEnabled','kickAlwaysRagdoll','superKickEnabled','slideEnabled','slideFxEnabled','activeBlockEnabled',
     'shieldBashEnabled','parryEnabled','clinchEnabled','clinchFxEnabled','attackCombosEnabled',
-    'fastAttacksEnabled','wallBounceEnabled','adrenalineEnabled','finisherEnabled','groundFinisherEnabled','backstabEnabled','bloodEffects',
+    'fastAttacksEnabled','swapSideAttacks','wallBounceEnabled','adrenalineEnabled','finisherEnabled','groundFinisherEnabled','backstabEnabled','bloodEffects',
     'sparkEffects','lowHealthVignette','bloodDecals','weaponBlood','worldBlood','combatSounds','heroVoice'}
 local darkMessiahData=vfs.fileExists('animations/brutal_npc/brutal_hit.kf')
     and vfs.fileExists('animations/brutal_fp/brutal_blockhit1.kf')
@@ -139,7 +140,7 @@ local function refresh()
         for _,key in ipairs({'firstPersonBody','dualWieldEnabled',
             'meleeGeometry','dismemberment','kickEnabled','kickAlwaysRagdoll','superKickEnabled',
             'slideEnabled','slideFxEnabled','shieldBashEnabled','clinchEnabled',
-            'clinchFxEnabled','attackCombosEnabled','fastAttacksEnabled','wallBounceEnabled','groundFinisherEnabled'}) do
+            'clinchFxEnabled','attackCombosEnabled','fastAttacksEnabled','swapSideAttacks','wallBounceEnabled','groundFinisherEnabled'}) do
             mode[key]=false
         end
     end

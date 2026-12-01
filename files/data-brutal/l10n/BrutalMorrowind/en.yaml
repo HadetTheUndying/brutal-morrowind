@@ -53,6 +53,8 @@ attackCombosEnabled: Rush and falling attacks
 attackCombosEnabledDescription: "Special strikes while rushing or falling."
 fastAttacksEnabled: Fast attack chains
 fastAttacksEnabledDescription: "Chain attacks with short clicks. Requires Dark Messiah arm animations."
+swapSideAttacks: Swap left/right sidestep attacks
+swapSideAttacksDescription: "Swap left and right sidestep slash directions (Dark Messiah style: left sidestep swings left-to-right, right sidestep swings right-to-left). Applies to 1H weapons, sword and shield, 2H weapons, and spear strafe sweeps."
 wallBounceEnabled: Weapon recoil from walls
 wallBounceEnabledDescription: "Weapons recoil after striking scenery."
 npcAiTweaks: NPC AI tweaks

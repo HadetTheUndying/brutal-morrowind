@@ -53,6 +53,8 @@ attackCombosEnabled: Атаки с разбега и в падении
 attackCombosEnabledDescription: "Особые удары с разбега и во время прыжка."
 fastAttacksEnabled: Связки быстрых атак
 fastAttacksEnabledDescription: "Связки короткими кликами. Нужны анимации рук Dark Messiah."
+swapSideAttacks: Поменять местами боковые удары (L/R)
+swapSideAttacksDescription: "Меняет местами направления боковых ударов при шаге влево и вправо (как в Dark Messiah: шаг влево — взмах слева направо, шаг вправо — справа налево). Действует для одноручного оружия, меча со щитом, двуручного оружия и боковых взмахов копья."
 wallBounceEnabled: Отскок оружия от стен
 wallBounceEnabledDescription: "Оружие отскакивает при ударе об окружение."
 npcAiTweaks: Изменения ИИ NPC

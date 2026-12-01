@@ -502,6 +502,7 @@ namespace MWLua
                 {"controlsEnabled", g.mBrutalControlsEnabled}, {"slide", g.mBrutalSlide}, {"clinch", g.mBrutalClinch}, {"fastAttacks", g.mBrutalFastAttacks},
                 {"combatSounds", g.mBrutalCombatSounds}, {"heroVoice", g.mBrutalHeroVoice}, {"bloodEffects", g.mBrutalBloodEffects},
                 {"sparkEffects", g.mBrutalSparkEffects}, {"kickAlwaysRagdoll", g.mBrutalKickAlwaysRagdoll},
+                {"swapSideAttacks", g.mBrutalSwapSideAttacks},
                 {"objectGrab", g.mBrutalObjectGrab}
             };
         };
@@ -601,6 +602,7 @@ namespace MWLua
                 g.mBrutalSlide.set(on("slide"));
                 g.mBrutalClinch.set(on("clinch"));
                 g.mBrutalFastAttacks.set(on("fastAttacks"));
+                g.mBrutalSwapSideAttacks.set(on("swapSideAttacks"));
                 g.mBrutalCombatSounds.set(on("combatSounds"));
                 g.mBrutalHeroVoice.set(on("heroVoice") && on("combatSounds"));
                 MWBase::World* world = MWBase::Environment::get().getWorld();

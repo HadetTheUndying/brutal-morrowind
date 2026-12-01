@@ -93,6 +93,7 @@ namespace Settings
         SettingValue<bool> mBrutalClassicNpcAnimations{ mIndex, "Game", "brutal classic npc animations" };
         SettingValue<bool> mBrutalDismemberment{ mIndex, "Game", "brutal dismemberment" };
         SettingValue<bool> mBrutalKickAlwaysRagdoll{ mIndex, "Game", "brutal kick always ragdoll" };
+        SettingValue<bool> mBrutalSwapSideAttacks{ mIndex, "Game", "brutal swap side attacks" };
         SettingValue<float> mBrutalProjectileGravity{ mIndex, "Game", "brutal projectile gravity",
             makeClampSanitizerFloat(0, 2) };
         SettingValue<float> mBrutalProjectileSpeed{ mIndex, "Game", "brutal projectile speed",
