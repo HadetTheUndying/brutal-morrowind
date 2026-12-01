@@ -9,6 +9,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/luamanager.hpp"
+#include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwphysics/raycasting.hpp"
@@ -338,6 +339,14 @@ namespace MWMechanics
             // placement below must not freeze or later restart that animation.
             playerController.playSwordClinch("brutal_clinch");
             opponentController.playSwordClinch("brutal_clinch");
+            // A timed parry can be ineligible or lose its pending claim before
+            // this update. Play the versus grind once, with the committed pair.
+            if (Settings::game().mBrutalCombatSounds)
+            {
+                const auto sounds = MWBase::Environment::get().getSoundManager();
+                if (!sounds->playSound3D(session.player, ESM::RefId::stringRefId("Brutal Sword Parry"), 1.f, 1.f))
+                    sounds->playSound3D(session.player, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f);
+            }
             world->clearActorExternalVelocity(session.player);
             world->clearActorExternalVelocity(session.opponent);
             // As the original: at once, facing the player, on the floor below the spot, and

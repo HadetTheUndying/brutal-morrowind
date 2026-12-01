@@ -203,6 +203,11 @@ kick still runs at real-time speed; a world-time body fade would outlast the
 kick and leave the boot near the floor. Other body transitions keep their
 existing clocks, and disabling smoothing retains the authored kick pose.
 
+Finisher slow motion does not amplify the ordinary kick's physical impulse.
+Kicking a corpse or severed head uses the normal ragdoll-kick strength even
+while the leg animation runs at real-time speed. A spent adrenaline charge
+does not grant a super kick, and its strength setting does not affect that hit.
+
 The shared clip includes its existing return tail; a second kick waits for that
 tail to finish. Contact stays at 0.375 seconds, with unchanged damage, fatigue
 cost and physical impulse. This uses recipe 38 assets without a reimport.
@@ -350,6 +355,11 @@ started on the ground can transition into the falling attack when the player
 jumps. Airborne heavy attacks take priority over a ground rush; a light airborne
 click keeps its ordinary attack too.
 
+A jump request alone does not start the airborne clip: the player must have
+actually left the floor. Holding Attack through landing returns to the captured
+ordinary charged stance without striking. Releasing in the air commits the
+falling strike after its minimum raise; landing can finish that queued release.
+
 The fast-chain option controls short-click chains. Turning it off preserves
 the imported heavy attack's directions, source speed and charged hold; it does
 not replace a forward windup with Morrowind's thrust preparation. Classic mode
@@ -404,6 +414,12 @@ for the original 43/30-second interval; three fresh Attack presses win, and
 holding Attack does not repeatedly add presses. The outcome is evaluated at the
 deadline. Menus pause the contest and animation together.
 
+A weapon deflection plays its short contact impact. The sustained versus grind
+starts once when the paired animation actually begins. A late timed parry,
+ineligible weapon or interrupted pending pair therefore retains ordinary
+deflection feedback without announcing a clinch. Entry windows and eligibility
+checks are unchanged.
+
 During entry and contest, Dark Messiah directs the view from the player's eyes
 toward the opponent's animated chest, with the separate head-motion track added
 on top. The port now follows the corresponding native body head and NPC Spine2
@@ -433,6 +449,17 @@ It does not move the camera or require regenerating animation files.
 Implementation: [paired combat](../apps/openmw/mwmechanics/swordclinch.cpp),
 [pose correction](../apps/openmw/mwrender/clinchpose.cpp), and
 [head motion](../files/data-brutal/scripts/brutal_morrowind/clinch.lua).
+
+## First-person body with extended weapon stances
+
+Animation packs can add first-person locomotion groups such as ReAnimation's
+`idle1s` and `walkforward1s` without adding matching third-person body groups.
+The visible body uses its own compatible `1h` group when an extended one-handed,
+bow or crossbow stance is missing, or `2c` for a missing `2b` stance. The native
+base group is the final fallback when available. This applies to known idle,
+movement, turn and jump groups; an existing custom body group takes priority.
+Beast races keep their native anatomy and gait. Arm animations, physical
+movement and the existing sneak/sprint mappings are unchanged.
 
 ## First-person clothing near the eye
 

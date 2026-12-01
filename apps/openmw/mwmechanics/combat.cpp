@@ -338,8 +338,9 @@ namespace MWMechanics
                 MWMechanics::reduceWeaponCondition(damage, true, parryWeapon, blocker);
             }
             const auto sounds = MWBase::Environment::get().getSoundManager();
-            if (!sounds->playSound3D(blocker,
-                    ESM::RefId::stringRefId(timed ? "Brutal Sword Parry" : "Brutal Sword Contact"), 1.f, 1.f))
+            // Every deflection has a contact impact. The versus grind belongs to
+            // a clinch that actually starts, rather than the wider timed-parry window.
+            if (!sounds->playSound3D(blocker, ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f))
                 sounds->playSound3D(blocker, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f);
             if (timed && attacker.getClass().isNpc()
                 && (guardAge > parryWindow * clinchWindowFraction

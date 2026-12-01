@@ -1910,6 +1910,36 @@ namespace MWRender
     std::string NpcAnimation::bodyAwarenessGroup(
         const NpcAnimation& body, const std::string& group, bool sneaking, bool sprinting) const
     {
+        // A first-person replacement may provide an extended weapon stance (for
+        // example ReAnimation's 1s dagger gait) without a third-person equivalent.
+        // Resolve its native body fallback independently of the arm rig, otherwise
+        // the mirror removes the old state and leaves the last leg pose frozen.
+        if (!body.hasAnimation(group))
+        {
+            for (std::string_view base : { "idleswim", "idlesneak", "idle", "jump", "turnleft", "turnright",
+                     "walkforward", "walkback", "walkleft", "walkright", "runforward", "runback", "runleft",
+                     "runright", "sneakforward", "sneakback", "sneakleft", "sneakright", "swimwalkforward",
+                     "swimwalkback", "swimwalkleft", "swimwalkright", "swimrunforward", "swimrunback",
+                     "swimrunleft", "swimrunright", "swimturnleft", "swimturnright", "brutal_sprint" })
+            {
+                if (!group.starts_with(base))
+                    continue;
+                const std::string_view suffix = std::string_view(group).substr(base.size());
+                std::string_view nativeSuffix;
+                if (suffix == "1s" || suffix == "1b" || suffix == "1t" || suffix == "bow" || suffix == "crossbow")
+                    nativeSuffix = "1h";
+                else if (suffix == "2b")
+                    nativeSuffix = "2c";
+                else
+                    break;
+                const std::string native = std::string(base) + std::string(nativeSuffix);
+                if (body.hasAnimation(native))
+                    return bodyAwarenessGroup(body, native, sneaking, sprinting);
+                if (body.hasAnimation(base))
+                    return bodyAwarenessGroup(body, std::string(base), sneaking, sprinting);
+                break;
+            }
+        }
         constexpr std::string_view sprintPrefix = "brutal_sprint";
         constexpr std::string_view runPrefix = "runforward";
         const bool sprintGroup = group.starts_with(sprintPrefix);

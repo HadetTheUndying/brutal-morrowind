@@ -5540,7 +5540,10 @@ namespace MWMechanics
                 // Airborne heavy windups (including a charge begun on the
                 // ground) enter the falling attack before considering a rush.
                 // Grounded sprint clicks keep the ordinary fast-attack path.
-                if ((!onGround || mInJump) && mAnimation->hasAnimation(fall))
+                // A requested jump sets mInJump before the physics step has
+                // left the floor. Wait for actual air contact so a later
+                // still-grounded sample cannot be mistaken for a landing.
+                if (!onGround && mAnimation->hasAnimation(fall))
                 {
                     const bool charging = mUpperBodyState == UpperBodyState::AttackWindUp
                         || mBrutalFast == BrutalFast::Transition || mBrutalFast == BrutalFast::TransitionHold;
@@ -5571,14 +5574,33 @@ namespace MWMechanics
             case BrutalCombo::FallRaise:
             case BrutalCombo::FallHold:
                 mBrutalFallPeakZ = std::max(mBrutalFallPeakZ, z);
-                // A queued button release finishes the minimum raise. Otherwise
-                // only real ground contact commits the strike; unchanged height
-                // across render frames is not evidence of landing.
                 mBrutalFallReleased = mBrutalFallReleased || !getAttackingOrSpell();
-                if (onGround || (mBrutalFallReleased
-                        && (mBrutalCombo == BrutalCombo::FallHold || !mAnimation->isPlaying(fall))))
+                if (onGround && !mBrutalFallReleased)
                 {
-                    // Falling_Attack_Out_Sword: explicit release or ground contact.
+                    // Landing with Use still held returns to the captured
+                    // ordinary charged direction without emitting a strike.
+                    MWRender::Animation::ScopedDeferActiveGroupReset defer(*mAnimation);
+                    cancelBrutalCombo();
+                    mBrutalComboRelease = false;
+                    if (!startBrutalChargedHold())
+                    {
+                        // Custom arm sets may have no authored charged idle.
+                        // Retain their full windup pose until the button releases.
+                        MWRender::Animation::AnimPriority priority(Priority_Weapon);
+                        priority[MWRender::BoneGroup_LowerBody] = Priority_WeaponLowerBody;
+                        const std::string maximum = getAttackAnimationType() + " max attack";
+                        playBlendedAnimation(mCurrentWeapon, priority, MWRender::BlendMask_All, false,
+                            1.f, maximum, maximum, 0.f, 0);
+                        mUpperBodyState = UpperBodyState::AttackWindUp;
+                    }
+                    return true;
+                }
+                // A queued release still finishes the minimum raise; landing
+                // may commit it immediately, but never substitutes for Use up.
+                if (mBrutalFallReleased && (onGround || mBrutalCombo == BrutalCombo::FallHold
+                        || !mAnimation->isPlaying(fall)))
+                {
+                    // Falling_Attack_Out_Sword: explicitly released attack.
                     mAnimation->disable(fall);
                     playBlendedAnimation(fall, Priority_Knockdown, MWRender::BlendMask_All, true, 1.f, "out start",
                         "stop", 0.f, 0);

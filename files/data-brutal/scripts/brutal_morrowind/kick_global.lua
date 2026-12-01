@@ -1,6 +1,5 @@
 local settings=require('scripts.brutal_morrowind.settings')
 local world=require('openmw.world')
-local core=require('openmw.core')
 local types=require('openmw.types')
 local util=require('openmw.util')
 local C=require('scripts.brutal_morrowind.config')
@@ -12,10 +11,9 @@ return {eventHandlers={BrutalRagdollKick=function(e)
     -- The engine picks the nearest reachable corpse part or severed head and reports
     -- a strike to that corpse as BrutalRagdollKicked.
     if not ragdollKick or not e.attacker or not e.attacker:isValid() then return end
-    -- Match the real-time boot once at impact. A floor on the divisor bounds
-    -- velocity even if another mod slows the world further; no per-tick force.
-    local scale=math.max(.25,math.min(1,core.getSimulationTimeScale()))
-    local speed=C.ragdollKickSpeed/scale
+    -- The boot animation keeps real-time speed during a finisher, but its
+    -- physical impulse stays ordinary after the adrenaline charge is spent.
+    local speed=C.ragdollKickSpeed
     local velocity=e.direction*speed+util.vector3(0,0,speed*C.ragdollKickLift)
     world.kickNpcRagdoll(e.origin,e.direction,C.reach,velocity)
 end,
