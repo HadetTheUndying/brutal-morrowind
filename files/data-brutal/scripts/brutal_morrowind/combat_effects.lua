@@ -280,8 +280,9 @@ return {
                 data.aliveBefore == true, data.deadAfter == true,
                 types.NPC.objectIsInstance(self), types.Player.objectIsInstance(self))
             if armEligible or legEligible then
-                if limbMask==0 and not decapSelected and not torsoSelected then
-                    limbMask = armEligible and selectedLimb or selectedLeg
+                local chosen = armEligible and selectedLimb or selectedLeg
+                if chosen ~= 0 and limbMask==0 and not decapSelected and not torsoSelected then
+                    limbMask = chosen
                     limbSelections, legRoll = limbSelections+1, draw
                     requestLimbs(limbMask, attack.brutalImpactDirection or attack.brutalAimDirection or direction(attack))
                 end

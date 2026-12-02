@@ -49,6 +49,7 @@ local DEFAULTS={
     superKickEnabled=true,
     slowMotionEnabled=true,
     dismemberment=true,
+    normalDismembermentChance=15,
     bloodEffects=true,
     sparkEffects=true,
     damageFlash=true,
@@ -107,7 +108,7 @@ local function validate(key,value)
     if key=='firstPersonAnimations' or key=='npcAnimations' then
         return value=='morrowind' and 'morrowind' or 'darkMessiah'
     end
-    if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' then
+    if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' or key=='normalDismembermentChance' then
         return math.max(0,math.min(100,math.floor(value)))
     end
     if key=='superKickSpeed' then return math.max(460,math.min(1000,value)) end

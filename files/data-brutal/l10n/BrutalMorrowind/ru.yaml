@@ -74,7 +74,9 @@ adrenalineEnabledDescription: "Физический урон здоровью к
 slowMotionEnabled: Замедление при добивании
 slowMotionEnabledDescription: "Краткое замедление после смертельного адреналинового удара."
 dismemberment: Расчленение
-dismembermentDescription: "Отсечение частей тела при добивании. Требует ragdoll."
+dismembermentDescription: "Отсечение частей тела при адреналиновых добиваниях и с небольшим шансом при обычных заряженных смертельных ударах. Требует ragdoll."
+normalDismembermentChance: Шанс расчленения при заряженном ударе, %
+normalDismembermentChanceDescription: "Базовый шанс отсечения части тела при обычном заряженном смертельном ударе ближнего боя без адреналина (в 1,5 раза выше при боковом ударе в шею). 0 — только в адреналине."
 damageFlash: Вспышка при получении урона
 damageFlashDescription: "Края экрана ненадолго краснеют, когда игрок получает урон."
 lowHealthVignette: Виньетка низкого здоровья
