@@ -68,6 +68,7 @@ namespace MWRender
 
     struct LimbSeveringGeometry::Source
     {
+        std::mutex mutex;
         struct BonePose { osg::Matrixf world; unsigned region = 0; };
         struct CutPose
         {
@@ -219,9 +220,19 @@ namespace MWRender
         bool decal = false;
         std::array<osg::ref_ptr<osg::Geometry>, 2> buffers;
         unsigned lastTraversal = ~0u;
+        mutable std::mutex mutex;
 
         void prepare()
         {
+            std::lock_guard lock(mutex);
+            if (buffers[0] && buffers[1])
+            {
+                // Shader recreation replaces the wrapper StateSet; preserve the
+                // live vertex buffers while publishing its current material.
+                for (auto& buffer : buffers)
+                    buffer->setStateSet(getStateSet());
+                return;
+            }
             for (auto& buffer : buffers)
             {
                 // Arrays are private, including their buffer objects. Materials
@@ -243,17 +254,32 @@ namespace MWRender
         {
             if (!visitor.validNodeMask(*this))
                 return;
+            if (visitor.getVisitorType() == osg::NodeVisitor::INTERSECTION_VISITOR)
+            {
+                std::lock_guard lock(mutex);
+                if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                {
+                    // Retain the owning fragment in the hit path, but test
+                    // the same posed arrays and bounds used for drawing.
+                    visitor.pushOntoNodePath(this);
+                    buffers[lastTraversal % 2]->accept(visitor);
+                    visitor.popFromNodePath();
+                    return;
+                }
+            }
             if (!dynamic_cast<osgUtil::CullVisitor*>(&visitor))
             {
                 osg::Geometry::accept(visitor);
                 return;
             }
+            std::lock_guard lock(mutex);
             const unsigned frame = visitor.getTraversalNumber();
             auto& buffer = buffers[frame % 2];
             if (!buffer)
                 return;
             if (lastTraversal != frame)
             {
+                std::lock_guard sourceLock(source->mutex);
                 const auto* sampled = source->sample(side, frame);
                 if (sampled)
                 {
@@ -273,8 +299,11 @@ namespace MWRender
                             {
                                 const auto transform = source->boundaryTransform(vertex, side);
                                 (*outP)[i] = vertex.vertex.p * transform;
-                                (*outN)[i] = osg::Matrixf::transform3x3(vertex.vertex.n, transform);
-                                (*outN)[i].normalize();
+                                if (outN)
+                                {
+                                    (*outN)[i] = osg::Matrixf::transform3x3(vertex.vertex.n, transform);
+                                    (*outN)[i].normalize();
+                                }
                                 if (outT)
                                 {
                                     const auto& tangent = vertex.vertex.tex[7];
@@ -286,7 +315,7 @@ namespace MWRender
                                 continue;
                             }
                             (*outP)[i] = interpolate(*p, vertex) * source->toLocal[side];
-                            if (n && n->size() == p->size())
+                            if (outN && n && n->size() == p->size())
                             {
                                 (*outN)[i] = osg::Matrixf::transform3x3(interpolate(*n, vertex), source->toLocal[side]);
                                 (*outN)[i].normalize();
@@ -303,7 +332,8 @@ namespace MWRender
                             }
                         }
                     outP->dirty();
-                    outN->dirty();
+                    if (outN)
+                        outN->dirty();
                     if (outT)
                         outT->dirty();
                     buffer->dirtyBound();
@@ -312,6 +342,24 @@ namespace MWRender
             }
             buffer->accept(visitor);
         }
+        void accept(osg::PrimitiveFunctor& functor) const override
+        {
+            std::lock_guard lock(mutex);
+            if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                buffers[lastTraversal % 2]->accept(functor);
+            else
+                osg::Geometry::accept(functor);
+        }
+        void accept(osg::PrimitiveIndexFunctor& functor) const override
+        {
+            std::lock_guard lock(mutex);
+            if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                buffers[lastTraversal % 2]->accept(functor);
+            else
+                osg::Geometry::accept(functor);
+        }
+
+
     };
 
     namespace

@@ -1,6 +1,7 @@
 #include "camera.hpp"
 #include "griparms.hpp"
 #include "npcanimation.hpp"
+#include "rotatecontroller.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -147,6 +148,11 @@ namespace MWRender
 
     void NpcAnimation::restoreTransientPose()
     {
+        const auto restoreArmPitch = [this] {
+            for (const auto& controller : mFirstPersonArmPitchControllers)
+                if (controller)
+                    controller->restoreTransientPose();
+        };
         restoreNpcGuardPose();
         restoreNpcTwoHandGuardPose();
         const bool wipeFitted = mSwordWipeSourcePose.first.valid();
@@ -157,7 +163,10 @@ namespace MWRender
         }
         if (!wipeFitted && mClinchSourcePose.empty() && mSwordWallSourcePose.empty() && mHeldGripSourcePose.empty()
             && mBackstabSourcePose.empty())
+        {
+            restoreArmPitch();
             return;
+        }
         for (const auto& [node, source] : mBackstabSourcePose | std::views::reverse)
             if (node.valid())
                 node->setMatrix(source);
@@ -174,6 +183,10 @@ namespace MWRender
             if (node.valid())
                 node->setMatrix(source);
         mClinchSourcePose.clear();
+        // The fitters captured the already aimed limbs. Remove their edits
+        // before restoring the pre-pitch source, otherwise the fit could put
+        // that additive rotation back on a bone with no animation track.
+        restoreArmPitch();
         if (mSkeleton)
             mSkeleton->markDirty();
     }

@@ -20,6 +20,8 @@ local previousSneak, previousPhase = false, 0
 local previousPosition, samplePosition, direction, seen, contactSpeed
 local previousSimulationTime
 local runUp, currentSpeed, currentForwardSpeed, sampleTime, slideStepTime = 0, 0, 0, 0, 0
+local slideStepDistance = 0
+local SPEED_WINDOW = 0.06 -- average several render/async-physics deliveries
 local impacted = false
 local starts, hits, tripRequests, result = 0, 0, 0, 'ready'
 
@@ -49,6 +51,7 @@ local function start()
         or types.Actor.isSwimming(self) or not types.Actor.isOnGround(self)
         or not sprinting()
         or self.controls.movement <= .3 or math.abs(self.controls.sideMovement) > .3
+        or animation.getCompletion(self,'brutal_rush') ~= nil
         or query(self).phase ~= 0
         or not (animation.hasGroup(self,'brutal_slide') or types.Actor.getBrutalOption('classicFirstPerson')) then
         result = 'unavailable'
@@ -100,7 +103,7 @@ local function updateRunUp(dt)
         if dist >= 300 then
             currentSpeed, currentForwardSpeed, runUp = 0, 0, 0
             samplePosition, sampleTime = pos, 0
-        elseif dist > 0.01 then
+        elseif sampleTime >= SPEED_WINDOW then
             local usedTime = math.max(sampleTime, 1e-4)
             currentSpeed = dist / usedTime
             local facing = self.rotation * util.vector3(0, 1, 0)
@@ -108,14 +111,11 @@ local function updateRunUp(dt)
             local facingLen = facing:length()
             currentForwardSpeed = facingLen > 0.001 and (flat:dot(facing / facingLen) / usedTime) or currentSpeed
             samplePosition, sampleTime = pos, 0
-        elseif sampleTime >= 0.08 then
-            currentSpeed, currentForwardSpeed = 0, 0
-            samplePosition, sampleTime = pos, 0
         end
         local state = query(self)
         if state.phase == 0 and not I.UI.getMode() and not types.Actor.isDead(self) and types.Actor.canMove(self)
             and types.Actor.isOnGround(self) and not types.Actor.isSwimming(self)
-            and sprinting() then
+            and sprinting() and animation.getCompletion(self,'brutal_rush') == nil then
             local baseSpeed = settings.get('movementEnabled') and KINETIC_SPRINT_SPEED or types.Actor.getRunSpeed(self)
             if currentSpeed >= baseSpeed * C.slideMinSpeedFraction
                 and currentForwardSpeed >= baseSpeed * C.slideMinSpeedFraction * 0.85 then
@@ -131,7 +131,7 @@ end
 
 local function update(dt)
     if not settings.get('slideEnabled') then
-        previousPosition,seen,previousPhase,impacted,slideStepTime=nil,nil,0,false,0
+        previousPosition,seen,previousPhase,impacted,slideStepTime,slideStepDistance=nil,nil,0,false,0,0
         return
     end
     if not available then return end
@@ -139,7 +139,7 @@ local function update(dt)
     if state.phase ~= 0 and previousPhase == 0 then
         starts, result = starts + 1, 'sliding'
         previousPosition, seen, impacted = self.position, {}, false
-        contactSpeed, slideStepTime = currentSpeed, 0
+        contactSpeed, slideStepTime, slideStepDistance = currentSpeed, 0, 0
         runUp = 0
         direction = self.rotation * util.vector3(0,1,0)
         direction = util.vector3(direction.x,direction.y,0):normalize()
@@ -152,7 +152,7 @@ local function update(dt)
     end
     previousPhase = state.phase
     if state.phase == 0 then
-        previousPosition, seen, impacted, slideStepTime = nil, nil, false, 0
+        previousPosition, seen, impacted, slideStepTime, slideStepDistance = nil, nil, false, 0, 0
         return
     end
     if dt <= 0 or I.UI.getMode() or not previousPosition then return end
@@ -160,11 +160,10 @@ local function update(dt)
     local step = util.vector3(self.position.x - prevPos.x, self.position.y - prevPos.y, 0)
     previousPosition = self.position
     slideStepTime = slideStepTime + dt
-    if step:length() > 0.01 then
-        contactSpeed = step:length() / slideStepTime
-        slideStepTime = 0
-    elseif slideStepTime >= 0.08 then
-        contactSpeed = 0
+    slideStepDistance = slideStepDistance + step:length()
+    if slideStepTime >= SPEED_WINDOW then
+        contactSpeed = slideStepDistance / slideStepTime
+        slideStepTime, slideStepDistance = 0, 0
     end
     -- Only active glide phases above minimum speed can ragdoll-trip an NPC;
     -- rising exit (phase 3) and stalled slides cannot trip.
@@ -254,7 +253,7 @@ return {
     engineHandlers={onFrame=frame,onLoad=function()
         previousSneak,previousPhase,previousPosition,samplePosition,seen=false,0,nil,nil,nil
         previousSimulationTime=nil
-        runUp,currentSpeed,currentForwardSpeed,sampleTime,slideStepTime,impacted=0,0,0,0,0,false
+        runUp,currentSpeed,currentForwardSpeed,sampleTime,slideStepTime,slideStepDistance,impacted=0,0,0,0,0,0,false
         starts,hits,tripRequests,result=0,0,0,'ready'
         speedFx.destroy()
     end},

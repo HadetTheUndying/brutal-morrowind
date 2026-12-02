@@ -12,8 +12,10 @@
 #include <osg/TriangleIndexFunctor>
 #include <osg/observer_ptr>
 #include <osgUtil/CullVisitor>
+#include <osgUtil/IntersectionVisitor>
 #include <osgUtil/Tessellator>
 #include <map>
+#include <mutex>
 #include <set>
 #include <array>
 #include <cstdint>
@@ -213,6 +215,7 @@ namespace MWRender
         };
         struct ArticulatedSource
         {
+            std::mutex mutex;
             osg::observer_ptr<osg::Drawable> sourceDrawable;
             osg::ref_ptr<osg::Geometry> snapshotGeometry;
             osg::ref_ptr<SceneUtil::RigGeometry> rig;
@@ -272,6 +275,7 @@ namespace MWRender
             bool decal = false;
             std::array<osg::ref_ptr<osg::Geometry>, 2> buffers;
             unsigned lastTraversal = ~0u;
+            mutable std::mutex mutex;
 
             static osg::Vec3f interpolate(const osg::Vec3Array& points, const BoundVertex& vertex)
             {
@@ -282,6 +286,15 @@ namespace MWRender
 
             void prepare()
             {
+                std::lock_guard lock(mutex);
+                if (buffers[0] && buffers[1])
+                {
+                    // Shader recreation replaces the wrapper StateSet; preserve the
+                    // live vertex buffers while publishing its current material.
+                    for (auto& buffer : buffers)
+                        buffer->setStateSet(getStateSet());
+                    return;
+                }
                 for (auto& buffer : buffers)
                 {
                     buffer = new osg::Geometry(*this, osg::CopyOp::DEEP_COPY_ARRAYS | osg::CopyOp::DEEP_COPY_PRIMITIVES);
@@ -301,17 +314,32 @@ namespace MWRender
             {
                 if (!visitor.validNodeMask(*this))
                     return;
-                if (!dynamic_cast<osgUtil::CullVisitor*>(&visitor) || (!buffers[0] && !buffers[1]))
+                if (visitor.getVisitorType() == osg::NodeVisitor::INTERSECTION_VISITOR)
+                {
+                    std::lock_guard lock(mutex);
+                    if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                    {
+                        // Retain the owning fragment in the hit path, but test
+                        // the same posed arrays and bounds used for drawing.
+                        visitor.pushOntoNodePath(this);
+                        buffers[lastTraversal % 2]->accept(visitor);
+                        visitor.popFromNodePath();
+                        return;
+                    }
+                }
+                if (!dynamic_cast<osgUtil::CullVisitor*>(&visitor))
                 {
                     osg::Geometry::accept(visitor);
                     return;
                 }
+                std::lock_guard lock(mutex);
                 const unsigned frame = visitor.getTraversalNumber();
                 auto& buffer = buffers[frame % 2];
                 if (!buffer)
                     return;
                 if (lastTraversal != frame && source && source->rig && source->bones)
                 {
+                    std::lock_guard sourceLock(source->mutex);
                     if (const auto* sampled = source->sample(frame))
                     {
                         const auto* p = dynamic_cast<const osg::Vec3Array*>(sampled->getVertexArray());
@@ -327,7 +355,7 @@ namespace MWRender
                                 if (vertex.fixed)
                                     continue;
                                 (*outP)[i] = interpolate(*p, vertex) * source->toLocal;
-                                if (n && n->size() == p->size())
+                                if (outN && n && n->size() == p->size())
                                 {
                                     (*outN)[i] = osg::Matrixf::transform3x3(interpolate(*n, vertex), source->toLocal);
                                     (*outN)[i].normalize();
@@ -344,7 +372,8 @@ namespace MWRender
                                 }
                             }
                         outP->dirty();
-                        outN->dirty();
+                        if (outN)
+                            outN->dirty();
                         if (outT)
                             outT->dirty();
                         buffer->dirtyBound();
@@ -353,6 +382,24 @@ namespace MWRender
                 }
                 buffer->accept(visitor);
             }
+            void accept(osg::PrimitiveFunctor& functor) const override
+            {
+                std::lock_guard lock(mutex);
+                if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                    buffers[lastTraversal % 2]->accept(functor);
+                else
+                    osg::Geometry::accept(functor);
+            }
+            void accept(osg::PrimitiveIndexFunctor& functor) const override
+            {
+                std::lock_guard lock(mutex);
+                if (lastTraversal != ~0u && buffers[lastTraversal % 2])
+                    buffers[lastTraversal % 2]->accept(functor);
+                else
+                    osg::Geometry::accept(functor);
+            }
+
+
         };
         std::vector<std::shared_ptr<ArticulatedSource>> articulatedSources;
         std::vector<osg::ref_ptr<ArticulatedSurface>> articulatedSurfaces;

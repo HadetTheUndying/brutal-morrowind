@@ -244,6 +244,7 @@ namespace MWPhysics
         };
         // Both the step history and its render clock are protected by mCollisionWorldMutex.
         std::unordered_map<const btRigidBody*, RagdollTransformHistory> mRagdollTransforms;
+        std::unordered_map<btRigidBody*, btTransform> mRagdollStepTransforms;
         std::vector<btActionInterface*> mRagdollActions;
         std::vector<btTypedConstraint*> mRagdollConstraints;
         struct SuperKickProjectile

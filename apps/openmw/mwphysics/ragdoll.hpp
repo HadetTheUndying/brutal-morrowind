@@ -34,7 +34,7 @@ namespace MWPhysics
         enum class KickProfile { Chest, LowTrip };
         static const std::vector<std::string>& getRequiredBones();
         static BoneMotion sampleAnimationMotion(const BoneMatrices& previous, const BoneMatrices& current,
-            const osg::Vec3f& actorTranslation, float duration);
+            const osg::Vec3f& actorTranslation, float duration, BoneMotion result = {});
         Ragdoll(const MWWorld::Ptr& actor, const BoneMatrices& bones, const osg::Vec3f& velocity,
             const osg::Vec3f& kick, PhysicsTaskScheduler* scheduler,
             const std::optional<osg::Vec3f>& contact = std::nullopt, const BoneMotion& motion = {},
@@ -48,8 +48,8 @@ namespace MWPhysics
         // Render-only interpolation; omitted alpha uses the scheduler's coherent residual clock.
         // Physical transforms and velocities remain the exact latest completed Bullet step.
         std::vector<std::pair<std::string, osg::Matrixf>> getBonePoses(
-            std::optional<float> interpolation = std::nullopt) const;
-        std::optional<osg::Vec3f> getActorPosition(const osg::Vec3f& actorPosition);
+            std::optional<float> interpolation = std::nullopt, bool onlyChanged = false) const;
+        std::optional<osg::Vec3f> getActorPosition();
         const std::vector<std::pair<std::string, osg::Matrixf>>& getLastBonePoses() const { return mLastPoses; }
         void updatePtr(const MWWorld::Ptr& updated);
         MWWorld::Ptr getPtr() const;
@@ -116,6 +116,9 @@ namespace MWPhysics
         std::vector<btTypedConstraint*> mConstraints;
         std::array<btQuaternion, 11> mBoneInBody;
         mutable std::vector<btTransform> mLastTransforms;
+        mutable std::vector<btTransform> mLastRenderedTransforms;
+        mutable std::vector<btTransform> mLastPublishedTransforms;
+        std::optional<RagdollControlConfig> mAppliedConfig;
         mutable std::vector<std::pair<std::string, osg::Matrixf>> mLastPoses;
         osg::Vec3f mActorOffset;
         osg::Vec3f mInitialRootVelocity, mInheritedVelocity, mImpulse, mContact, mCOM, mCOMVelocity, mInitialCOMVelocity;

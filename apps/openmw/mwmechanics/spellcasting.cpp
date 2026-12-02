@@ -263,39 +263,50 @@ namespace MWMechanics
                                 if (!isHealthDamageMagicEffect(eff.mEffectId))
                                     continue;
                                 hasHealthDamage = true;
-                                if (eff.mEffectId == ESM::MagicEffect::FireDamage
-                                    || eff.mEffectId == ESM::MagicEffect::ShockDamage)
-                                    explosiveElement = true;
-                                if (eff.mEffectId != ESM::MagicEffect::Poison)
-                                    hasNonPoison = true;
                             }
                             int maxAreaFeet = 0;
                             float expectedWindowDamage = 0.f;
                             if (hasHealthDamage)
                             {
-                                for (const auto& enam : effects.mList)
-                                {
-                                    if (enam.mData.mRange != range || !isHealthDamageMagicEffect(enam.mData.mEffectID))
-                                        continue;
-                                    if (enam.mData.mArea > 0)
-                                    {
-                                        hasArea = true;
-                                        maxAreaFeet = std::max(maxAreaFeet, enam.mData.mArea);
-                                    }
-                                    const ESM::MagicEffect* mgef = store.find(enam.mData.mEffectID);
-                                    const bool hasDur = mgef && !(mgef->mData.mFlags & ESM::MagicEffect::NoDuration);
-                                    const float durSec = hasDur
-                                        ? std::clamp(static_cast<float>(enam.mData.mDuration), 1.f, sBrutalLethalMagicWindow)
-                                        : 1.f;
-                                    const float meanMag = 0.5f
-                                        * static_cast<float>(std::max(0, enam.mData.mMagnMin) + std::max(0, enam.mData.mMagnMax));
-                                    expectedWindowDamage += meanMag * durSec;
-                                }
-                            }
-                            if (hasHealthDamage)
-                            {
                                 auto& targetStats = target.getClass().getCreatureStats(target);
                                 MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(target);
+
+                                // The active copy has already passed reflection,
+                                // absorption, resistance and weakness processing.
+                                // ENAM magnitudes above are only source metadata.
+                                for (const auto& active : targetStats.getActiveSpells())
+                                {
+                                    if (active.getSourceSpellId() != params.getSourceSpellId()
+                                        || active.getCaster() != params.getCaster() || active.getItem() != params.getItem())
+                                        continue;
+                                    for (const auto& effect : active.getEffects())
+                                    {
+                                        if (!isHealthDamageMagicEffect(effect.mEffectId)
+                                            || !(effect.mFlags & ESM::ActiveEffect::Flag_Applied)
+                                            || (effect.mFlags & ESM::ActiveEffect::Flag_Invalid))
+                                            continue;
+                                        const float magnitude = std::max(0.f,
+                                            0.5f * (effect.mMinMagnitude + effect.mMaxMagnitude));
+                                        if (magnitude <= 0.f)
+                                            continue;
+                                        const float duration = effect.mDuration == 0.f ? 1.f
+                                            : std::clamp(effect.mTimeLeft, 0.f, sBrutalLethalMagicWindow);
+                                        if (duration <= 0.f)
+                                            continue;
+                                        expectedWindowDamage += magnitude * duration;
+                                        explosiveElement = explosiveElement
+                                            || effect.mEffectId == ESM::MagicEffect::FireDamage
+                                            || effect.mEffectId == ESM::MagicEffect::ShockDamage;
+                                        hasNonPoison = hasNonPoison || effect.mEffectId != ESM::MagicEffect::Poison;
+                                        for (const auto& enam : effects.mList)
+                                            if (enam.mIndex == effect.mEffectIndex && enam.mData.mRange == range
+                                                && enam.mData.mArea > 0)
+                                            {
+                                                hasArea = true;
+                                                maxAreaFeet = std::max(maxAreaFeet, enam.mData.mArea);
+                                            }
+                                    }
+                                }
 
                                 bool killedByMagic = targetStats.isDead();
                                 if (!killedByMagic)

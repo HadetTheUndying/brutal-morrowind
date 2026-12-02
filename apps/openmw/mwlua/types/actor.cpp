@@ -1287,6 +1287,7 @@ namespace MWLua
             result["guardBrokenUntil"] = stats.mBrutalGuardBrokenUntil;
             result["guardBreakingAttack"] = stats.mBrutalGuardBreakingAttack;
             result["guardBlocks"] = stats.mBrutalGuardBlocks;
+            result["blockAttackBracing"] = stats.mBrutalBlockAttackBracing;
             result["blockedFastSeries"] = stats.mBrutalStamina.mBlockedFastSeries;
             result["fastSwingSeries"] = stats.mBrutalStamina.mFastSeries;
             result["ordinarySwingCost"] = stats.mBrutalStamina.mSwingCost;
@@ -1656,11 +1657,20 @@ namespace MWLua
                             ? std::min(8, stats.mBrutalKicksTaken + 1) : 1;
                         stats.mBrutalLastKickTakenAt = now;
                     }
-                    const bool deferredOnStrikeKill = std::exchange(stats.mBrutalDeferredOnStrikeKill, false);
-                    stats.mBrutalDeferredOnStrikeTicks = 0;
-                    const float deferredOnStrikeHealth = std::exchange(stats.mBrutalDeferredOnStrikeHealth, 0.f);
-                    const MWWorld::Ptr deferredAttacker
-                        = std::exchange(stats.mBrutalDeferredOnStrikeAttacker, {}).ptrOrEmpty();
+                    const MWWorld::Ptr pendingAttacker = stats.mBrutalDeferredOnStrikeAttacker.ptrOrEmpty();
+                    const bool deferredOnStrikeKill = stats.mBrutalDeferredOnStrikeKill
+                        && physical && successful && onStrikeMagic && !pendingAttacker.isEmpty()
+                        && attackerPtr == pendingAttacker;
+                    const bool foreignPendingKill = stats.mBrutalDeferredOnStrikeKill && !deferredOnStrikeKill;
+                    float deferredOnStrikeHealth = 0.f;
+                    MWWorld::Ptr deferredAttacker;
+                    if (deferredOnStrikeKill)
+                    {
+                        stats.mBrutalDeferredOnStrikeKill = false;
+                        stats.mBrutalDeferredOnStrikeTicks = 0;
+                        deferredOnStrikeHealth = std::exchange(stats.mBrutalDeferredOnStrikeHealth, 0.f);
+                        deferredAttacker = std::exchange(stats.mBrutalDeferredOnStrikeAttacker, {}).ptrOrEmpty();
+                    }
                     const float healthNowBeforeOnHit = stats.getHealth().getCurrent();
                     const float healthBefore = deferredOnStrikeKill
                         ? std::max(healthNowBeforeOnHit, deferredOnStrikeHealth)
@@ -1672,11 +1682,23 @@ namespace MWLua
                         && sourceType == MWMechanics::DamageSourceType::Melee && !charged && !specialMelee;
                     const bool allowReaction = stats.mBrutalHitReaction.allows(weak, light,
                         MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
-                    target.getClass().onHit(
-                        target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak, specialMelee);
+                    {
+                        struct PendingKillGuard
+                        {
+                            MWMechanics::CreatureStats& stats;
+                            bool previous;
+                            ~PendingKillGuard() { stats.mBrutalDeferOnStrikeLethal = previous; }
+                        } guard{ stats, stats.mBrutalDeferOnStrikeLethal };
+                        // An older queued hit must not steal the 1-HP holder
+                        // from another attacker's native enchantment receipt.
+                        if (foreignPendingKill)
+                            stats.mBrutalDeferOnStrikeLethal = true;
+                        target.getClass().onHit(
+                            target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak, specialMelee);
+                    }
                     const float physicalHealthDamage
                         = std::max(0.f, healthNowBeforeOnHit - stats.getHealth().getCurrent());
-                    if (aliveBefore && !stats.isDead())
+                    if (aliveBefore && !stats.isDead() && !foreignPendingKill)
                     {
                         if (deferredOnStrikeKill)
                         {
@@ -1684,9 +1706,10 @@ namespace MWLua
                             health.setCurrent(0.f);
                             stats.setHealth(health);
                             MWMechanics::attributeLethalMagicKill(
-                                target, !attackerPtr.isEmpty() ? attackerPtr : deferredAttacker);
+                                target, !deferredAttacker.isEmpty() ? deferredAttacker : attackerPtr, true);
                         }
-                        else if (physical && successful && !blocked && !specialMelee && !brutalSlide && !brutalSuperKick
+                        else if (physical && successful && (!blocked || onStrikeMagic)
+                            && !specialMelee && !brutalSlide && !brutalSuperKick
                             && (physicalHealthDamage > 0.f || onStrikeMagic))
                         {
                             MWMechanics::compressLethalMagicDamage(
@@ -1762,6 +1785,22 @@ namespace MWLua
                         {
                             Log(Debug::Warning) << "Immediate lethal ragdoll unavailable: " << error.what();
                         }
+                    }
+                    else if (!lethalVelocity && onStrikeMagic && aliveBefore && stats.isDead() && healthDamage > 0.f)
+                    {
+                        // Rigged creatures and actors without the Brutal local
+                        // ragdoll handler still need a native weapon-sized launch.
+                        // On-strike magic must not acquire a spell/AoE explosion.
+                        osg::Vec3f forward;
+                        if (!attackerPtr.isEmpty())
+                            forward = target.getRefData().getPosition().asVec3()
+                                - attackerPtr.getRefData().getPosition().asVec3();
+                        forward.z() = 0.f;
+                        if (forward.normalize() < 1e-3f)
+                            forward = osg::Vec3f(0.f, 1.f, 0.f);
+                        MWMechanics::startMagicLethalRagdoll(target,
+                            forward * (charged ? 265.f : 180.f) + osg::Vec3f(0.f, 0.f, charged ? 85.f : 60.f),
+                            lethalPoint.value_or(MWMechanics::getMeleeTorsoPosition(target)));
                     }
                     else if (ordinaryKick && lethalVelocity && successful && aliveBefore && !stats.isDead()
                         && Settings::game().mBrutalEnabled && Settings::game().mBrutalRagdoll

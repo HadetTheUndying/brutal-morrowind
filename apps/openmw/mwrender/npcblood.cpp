@@ -24,6 +24,8 @@
 #include <components/sceneutil/decalprojector.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/skeleton.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 #include <cstring>
@@ -440,7 +442,7 @@ namespace MWRender
     {
         struct Callback final : osg::NodeCallback
         {
-            NpcAnimation* owner;
+            osg::observer_ptr<NpcAnimation> owner;
             explicit Callback(NpcAnimation* value)
                 : owner(value)
             {
@@ -448,8 +450,9 @@ namespace MWRender
             void operator()(osg::Node* node, osg::NodeVisitor* visitor) override
             {
                 traverse(node, visitor);
-                if (visitor->getVisitorType() == osg::NodeVisitor::UPDATE_VISITOR)
-                    owner->emitCutBloodFlow(*visitor);
+                osg::ref_ptr<NpcAnimation> animation;
+                if (visitor->getVisitorType() == osg::NodeVisitor::UPDATE_VISITOR && owner.lock(animation))
+                    animation->emitCutBloodFlow(*visitor);
             }
         };
         osg::observer_ptr<osg::Group> root;
@@ -812,16 +815,22 @@ namespace MWRender
             if (mDecapitation)
             {
                 transferBloodDecalsToHead(*mDecapitation);
+                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->lower);
+                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->upper);
                 mDecapitation->prepareDrawBuffers();
             }
             if (mBisection)
             {
                 transferBloodDecalsToTorso(*mBisection);
+                mResourceSystem->getSceneManager()->recreateShaders(mBisection->lower);
+                mResourceSystem->getSceneManager()->recreateShaders(mBisection->upper);
                 mBisection->prepareDrawBuffers();
             }
             if (mLimbSevering)
             {
                 transferBloodDecalsToLimbs(*mLimbSevering);
+                for (const auto& region : mLimbSevering->regions)
+                    mResourceSystem->getSceneManager()->recreateShaders(region);
                 mLimbSevering->prepareDrawBuffers();
             }
             return true;

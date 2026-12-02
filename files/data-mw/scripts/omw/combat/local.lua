@@ -197,8 +197,9 @@ local function applyArmor(attack)
                 core.sendGlobalEvent('ModifyItemCondition', { actor = self, item = item, amount = diff })
             end
 
-            -- Brutal Morrowind: a kick or shield bash plays Dark Messiah's own impact in onHit.
-            if useBrutalImpactSound(attack) then
+            -- Player kicks/bash select their sound below; native NPC impacts
+            -- have already played it before this queued damage handler.
+            if attack.brutalNativeImpactSound or useBrutalImpactSound(attack) then
             elseif skillid == 'lightarmor' then
                 core.sound.playSound3d('Light Armor Hit', self)
             elseif skillid == 'mediumarmor' then
@@ -278,7 +279,9 @@ local function onHit(data)
         local brutalSound = useBrutalImpactSound(data)
         if brutalSound then core.sound.playSound3d(data.brutalKick and 'Brutal Kick Hit' or data.brutalBash, self) end
         if getDamage(data, 'health') > 0 then
-            if not brutalSound then core.sound.playSound3d('Health Damage', self) end
+            if not brutalSound and not data.brutalNativeImpactSound then
+                core.sound.playSound3d('Health Damage', self)
+            end
             if data.hitPos then
                 I.Combat.spawnBloodEffect(data.hitPos)
             end

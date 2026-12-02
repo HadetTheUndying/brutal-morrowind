@@ -105,6 +105,10 @@ namespace MWMechanics
             return false;
         if (target == getPlayer())
             return false;
+        // Quest scripts can surrender, heal or change phase between damage ticks.
+        // Do not skip their health thresholds by predicting death several seconds early.
+        if (target.getClass().isEssential(target) || !target.getClass().getScript(target).empty())
+            return false;
         if (target.getType() != ESM::REC_NPC_ && !MWPhysics::findCreatureRig(target))
             return false;
         const auto& stats = target.getClass().getCreatureStats(target);
@@ -125,10 +129,18 @@ namespace MWMechanics
             || effectId == ESM::MagicEffect::SunDamage;
     }
 
-    void attributeLethalMagicKill(const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker)
+    void attributeLethalMagicKill(
+        const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker, bool exactAttacker)
     {
         if (victim.isEmpty() || !victim.getClass().isActor())
             return;
+        if (exactAttacker && !fallbackAttacker.isEmpty() && fallbackAttacker.getClass().isActor())
+        {
+            if (fallbackAttacker.getClass().isNpc() && fallbackAttacker.getClass().getNpcStats(fallbackAttacker).isWerewolf())
+                fallbackAttacker.getClass().getNpcStats(fallbackAttacker).addWerewolfKill();
+            MWBase::Environment::get().getMechanicsManager()->actorKilled(victim, fallbackAttacker);
+            return;
+        }
         const auto& stats = victim.getClass().getCreatureStats(victim);
         const MWWorld::Ptr player = getPlayer();
         std::set<MWWorld::Ptr> playerFollowers;
@@ -220,6 +232,12 @@ namespace MWMechanics
             {
                 if (effect.mFlags & ESM::ActiveEffect::Flag_Invalid)
                     continue;
+                // Expiring Fortify Health changes both current and maximum health.
+                // Let the native stat lifecycle resolve this boundary before predicting.
+                if (effect.mEffectId == ESM::MagicEffect::FortifyHealth && isTemporary
+                    && (effect.mFlags & ESM::ActiveEffect::Flag_Applied) && effect.mMagnitude > 0.f
+                    && effect.mTimeLeft > 0.f && effect.mTimeLeft < windowSeconds)
+                    return result;
                 if (effect.mEffectId == ESM::MagicEffect::DrainHealth)
                 {
                     if (isTemporary && (effect.mFlags & ESM::ActiveEffect::Flag_Applied)
@@ -237,13 +255,16 @@ namespace MWMechanics
                 if (end <= 0.f)
                     continue;
 
-                const float avgMag = 0.5f * (effect.mMinMagnitude + effect.mMaxMagnitude);
-                if (avgMag <= 0.f)
+                // Native periodic effects re-roll each tick. A mean roll is not
+                // proof of a lethal future: use the weakest damage / strongest heal.
+                const float magnitude = effect.mEffectId == ESM::MagicEffect::RestoreHealth
+                    ? effect.mMaxMagnitude : effect.mMinMagnitude;
+                if (magnitude <= 0.f)
                     continue;
 
                 if (effect.mEffectId == ESM::MagicEffect::RestoreHealth)
                 {
-                    rates.push_back({ avgMag, end, effect.mEffectId, spell.getCaster() });
+                    rates.push_back({ magnitude, end, effect.mEffectId, spell.getCaster() });
                     if (end < windowSeconds)
                         times.push_back(end);
                     continue;
@@ -257,11 +278,11 @@ namespace MWMechanics
                     || effect.mEffectId == ESM::MagicEffect::Poison
                     || effect.mEffectId == ESM::MagicEffect::AbsorbHealth)
                 {
-                    dmgRate = avgMag;
+                    dmgRate = magnitude;
                 }
                 else if (effect.mEffectId == ESM::MagicEffect::SunDamage)
                 {
-                    dmgRate = avgMag * sunDamageScale;
+                    dmgRate = magnitude * sunDamageScale;
                 }
                 if (dmgRate <= 0.f)
                     continue;
@@ -321,6 +342,16 @@ namespace MWMechanics
 
         if (deathTime < 0.f)
             return result;
+
+        // Compressing a later death must not turn an already-expired Soultrap
+        // into a successful trap merely because the visible death happens now.
+        for (const auto& spell : stats.getActiveSpells())
+            if (spell.hasFlag(ESM::ActiveSpells::Flag_Temporary))
+                for (const auto& effect : spell.getEffects())
+                    if (effect.mEffectId == ESM::MagicEffect::Soultrap
+                        && !(effect.mFlags & ESM::ActiveEffect::Flag_Invalid) && effect.mMagnitude > 0.f
+                        && effect.mTimeLeft > 0.f && effect.mTimeLeft <= deathTime)
+                        return result;
 
         // Credit AbsorbHealth casters for the compressed damage up to deathTime.
         for (const RateEntry& entry : rates)
@@ -383,6 +414,8 @@ namespace MWMechanics
                 = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().find(enchantmentName);
             if (enchantment->mData.mType == ESM::Enchantment::WhenStrikes)
             {
+                const bool aliveBefore = !victim.isEmpty() && victim.getClass().isActor()
+                    && !victim.getClass().getCreatureStats(victim).isDead();
                 MWMechanics::CastSpell cast(attacker, victim, fromProjectile);
                 cast.mHitPosition = hitPosition;
                 cast.mDeferLethalToWeaponHit = deferLethalForHitAction;
@@ -404,10 +437,30 @@ namespace MWMechanics
                     {
                         auto& victimStats = victim.getClass().getCreatureStats(victim);
                         victimStats.mBrutalDeferOnStrikeLethal = true;
-                        victimStats.mBrutalDeferredOnStrikeAttacker = MWWorld::SafePtr(attacker);
+                        if (!victimStats.mBrutalDeferredOnStrikeKill)
+                            victimStats.mBrutalDeferredOnStrikeAttacker = MWWorld::SafePtr(attacker);
                         guard.mStats = &victimStats;
                     }
                     MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(victim);
+                    if (deferLethalForHitAction && !defer && aliveBefore
+                        && victim.getClass().getCreatureStats(victim).isDead())
+                    {
+                        // Scripted/essential targets retain native damage ticks,
+                        // including real instant deaths. weaponPrimary suppressed
+                        // the spell launch, and a later HitAction sees a dead
+                        // victim, so attach its weapon-sized impulse here once.
+                        osg::Vec3f forward(0.f, 1.f, 0.f);
+                        if (!attacker.isEmpty())
+                        {
+                            const osg::Vec3f delta = victim.getRefData().getPosition().asVec3()
+                                - attacker.getRefData().getPosition().asVec3();
+                            forward.set(delta.x(), delta.y(), 0.f);
+                            if (forward.normalize() < 1e-3f)
+                                forward.set(0.f, 1.f, 0.f);
+                        }
+                        startMagicLethalRagdoll(victim,
+                            forward * 180.f + osg::Vec3f(0.f, 0.f, 60.f), hitPosition);
+                    }
                 }
                 return true;
             }
@@ -1124,7 +1177,8 @@ namespace MWMechanics
             {
                 world->addActorExternalVelocity(target, pushDirection * fullPushSpeed);
                 env.getLuaManager()->onHit(attacker, target, {}, {}, -1, 1.f, isBash ? 7.f : 6.f, true,
-                    getMeleeTorsoPosition(target), true, DamageSourceType::Melee);
+                    getMeleeTorsoPosition(target), true, DamageSourceType::Melee, 0, false, false, -1, false,
+                    nullptr, false, false, Settings::game().mBrutalCombatSounds);
             }
             return;
         }
@@ -1145,7 +1199,8 @@ namespace MWMechanics
         spendTargetFatigue(20.f);
         world->addActorExternalVelocity(target, pushDirection * fullPushSpeed);
         env.getLuaManager()->onHit(attacker, target, {}, {}, -1, 1.f, isBash ? 7.f : 6.f, true,
-            getMeleeTorsoPosition(target), true, DamageSourceType::Melee);
+            getMeleeTorsoPosition(target), true, DamageSourceType::Melee, 0, false, false, -1, false,
+                    nullptr, false, false, Settings::game().mBrutalCombatSounds);
     }
 
     bool isNormalWeapon(const MWWorld::Ptr& weapon)

@@ -3179,21 +3179,29 @@ namespace MWRender
         const auto isBlockGroup = [](std::string_view group) {
             return group == "brutal_block" || group.starts_with("brutal_blockhit");
         };
-        const auto isEquipOrUnequip = [this](std::string_view group) {
+        std::array<std::pair<std::string_view, bool>, 3> equipChecks;
+        std::size_t equipCheckCount = 0;
+        const auto isEquipOrUnequip = [this, &equipChecks, &equipCheckCount](std::string_view group) {
             if (group.empty())
                 return false;
             const float t = getCurrentTime(group);
             if (t < 0.f)
                 return false;
-            std::string prefix(group);
-            prefix += ": ";
-            const float eqStart = getTextKeyTime(prefix + "equip start");
-            const float eqStop = getTextKeyTime(prefix + "equip stop");
-            if (eqStart >= 0.f && eqStop >= eqStart && t >= eqStart && t <= eqStop)
-                return true;
-            const float unStart = getTextKeyTime(prefix + "unequip start");
-            const float unStop = getTextKeyTime(prefix + "unequip stop");
-            return unStart >= 0.f && unStop >= unStart && t >= unStart && t <= unStop;
+            for (std::size_t i = 0; i < equipCheckCount; ++i)
+                if (equipChecks[i].first == group)
+                    return equipChecks[i].second;
+            const float eqStart = getTextKeyTime(group, "equip start");
+            const float eqStop = getTextKeyTime(group, "equip stop");
+            bool result = eqStart >= 0.f && eqStop >= eqStart && t >= eqStart && t <= eqStop;
+            if (!result)
+            {
+                const float unStart = getTextKeyTime(group, "unequip start");
+                const float unStop = getTextKeyTime(group, "unequip stop");
+                result = unStart >= 0.f && unStop >= unStart && t >= unStart && t <= unStop;
+            }
+            if (equipCheckCount < equipChecks.size())
+                equipChecks[equipCheckCount++] = { group, result };
+            return result;
         };
 
         const std::string_view right = getActiveGroup(BoneGroup_RightArm);
@@ -4799,13 +4807,14 @@ namespace MWRender
                 }
                 return false;
             }
-            mResourceSystem->getSceneManager()->recreateShaders(prepared->lower);
-            mResourceSystem->getSceneManager()->recreateShaders(prepared->upper);
             if(!prewarmOnly)
             {
                 transferBloodDecalsToHead(*prepared, true);
-                prepared->prepareDrawBuffers();
             }
+            mResourceSystem->getSceneManager()->recreateShaders(prepared->lower);
+            mResourceSystem->getSceneManager()->recreateShaders(prepared->upper);
+            if (!prewarmOnly)
+                prepared->prepareDrawBuffers();
             if(prewarmOnly)
             {
                 if(auto* compile=mResourceSystem->getSceneManager()->getIncrementalCompileOperation())
@@ -5268,6 +5277,7 @@ namespace MWRender
                             {
                                 osg::MatrixTransform* clavicle = it->second.get();
                                 auto* ctrl = new RotateController(mObjectRoot.get());
+                                ctrl->setTransientPose(true);
                                 ctrl->setPivotProvider([this] {
                                     return mFirstPersonNeckController ? mFirstPersonNeckController->getLastPostPivot()
                                                                       : osg::Vec3f();

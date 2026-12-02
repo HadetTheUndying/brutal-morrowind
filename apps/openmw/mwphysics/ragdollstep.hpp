@@ -25,6 +25,7 @@ namespace MWPhysics
         // Water applies to every body, with or without the anatomical profile.
         bool waterEnabled = false;
         float waterHeight = 0.f;
+        bool operator==(const RagdollControlConfig&) const = default;
     };
 
     struct RagdollImpact

@@ -277,6 +277,7 @@ namespace MWRender
         bool mRagdollPose = false;
         std::shared_ptr<float> mRagdollRecoveryProgress;
         float mRagdollRecoveryDuration=0.f;
+        float mRagdollRecoveryExtensionBudget = 0.f;
         ActiveControllersVector mRagdollRecoveryControllers;
         int mRequestedActive = 2;
         std::vector<std::pair<osg::ref_ptr<osg::MatrixTransform>, osg::Matrixf>> mRagdollLocalPose;
@@ -520,6 +521,7 @@ namespace MWRender
 
         /// Get the absolute position in the animation track of the text key
         float getTextKeyTime(std::string_view textKey) const;
+        float getTextKeyTime(std::string_view group, std::string_view action) const;
         // Whether the top source holding `owner` also holds `key`. getTextKeyTime searches every source, so
         // a key missing from the active weapon set would otherwise be found in a set beneath it.
         bool activeSourceHasTextKey(std::string_view owner, std::string_view key) const;

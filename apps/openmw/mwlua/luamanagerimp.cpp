@@ -761,7 +761,7 @@ namespace MWLua
         const MWWorld::Ptr& ammo, int attackType, float attackStrength, float damage, bool isHealth,
         const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType sourceType, uint64_t brutalAttackId,
         bool brutalPowered, bool brutalBlocked, int contactPart, bool brutalGroundFinisher,
-        const osg::Vec3f* contactNormal, bool brutalCharged, bool brutalOnStrikeMagic)
+        const osg::Vec3f* contactNormal, bool brutalCharged, bool brutalOnStrikeMagic, bool brutalNativeImpactSound)
     {
         const bool rangedContact
             = sourceType == MWMechanics::DamageSourceType::Ranged && contactNormal && victim.getClass().isNpc();
@@ -828,6 +828,7 @@ namespace MWLua
                 && attackType == ESM::Weapon::AT_Slash && !attacker.isEmpty()
                 && attacker == MWMechanics::getPlayer()
                 && attacker.getClass().getCreatureStats(attacker).mBrutalSlideAttack;
+            data["brutalNativeImpactSound"] = brutalNativeImpactSound;
             data["brutalBlocked"] = brutalBlocked;
             data["brutalPerfectBlock"] = brutalBlocked && victim.getClass().isActor()
                 && victim.getClass().getCreatureStats(victim).mBrutalPerfectShieldBlock;
@@ -907,9 +908,13 @@ namespace MWLua
                     // is (0,-1,0): actor-yaw RIGHT, independent of aim pitch.
                     // Keep the aimed contact ray separate from the force direction.
                     const float yaw = attacker.getRefData().getPosition().rot[2];
-                    // A staff's lateral swing sweeps right to left in the Dark Messiah set.
-                    const bool leftward = attacker.getClass().getCreatureStats(attacker).mBrutalSlashRight
-                        || (MWMechanics::brutalStaffWeapon(type) && MWMechanics::brutalDmFirstPerson());
+                    // Only the staff's ordinary heavy _L section has its own
+                    // fixed right-to-left arc. Fast/rush strikes and the adapted
+                    // spear sections already snapshot their authored hit side.
+                    const auto& stats = attacker.getClass().getCreatureStats(attacker);
+                    const bool staffHeavy = type == ESM::Weapon::BluntTwoWide && MWMechanics::brutalDmFirstPerson()
+                        && !stats.mBrutalFastStrike && !stats.mBrutalRushStrike;
+                    const bool leftward = stats.mBrutalSlashRight || staffHeavy;
                     const float sign = leftward ? -1.f : 1.f;
                     data["brutalImpactDirection"] = osg::Vec3f(std::cos(yaw), -std::sin(yaw), 0.f) * sign;
                 }

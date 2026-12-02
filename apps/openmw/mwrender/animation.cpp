@@ -1506,6 +1506,7 @@ namespace MWRender
                 || kfname.starts_with("animations/brutal_fp_shield/")
                 || polearm
                 || paired
+                || kfname.starts_with("animations/brutal_fp_bow/")
                 || kfname.starts_with("animations/brutal_fp_dagger/"));
         animsrc->mImportedFamilyArms = importedFamily;
         animsrc->mImportedFarArms = importedFamily
@@ -1708,6 +1709,20 @@ namespace MWRender
             }
         }
 
+        return -1.f;
+    }
+
+    float Animation::getTextKeyTime(std::string_view group, std::string_view action) const
+    {
+        for (auto iter = mAnimSources.rbegin(); iter != mAnimSources.rend(); ++iter)
+        {
+            if (!sourceInUse(**iter))
+                continue;
+            for (const auto& [time, key] : (*iter)->getTextKeys())
+                if (key.starts_with(group) && std::string_view(key).substr(group.size()).starts_with(": ")
+                    && std::string_view(key).substr(group.size() + 2).starts_with(action))
+                    return time;
+        }
         return -1.f;
     }
 
@@ -2056,15 +2071,37 @@ namespace MWRender
 
     namespace
     {
+        void retainRagdollRecoveryTime(float progress, float& duration, float& extensionBudget)
+        {
+            if (progress <= 0.f || progress >= 1.f || extensionBudget <= 0.f)
+                return;
+            // A late new target still needs time to leave the displayed pose.
+            // Preserve progress and spend only additional transition time. Repeated
+            // group resets cannot extend one recovery by more than its budget.
+            const float remainingFraction = 1.f - progress;
+            const float shortfall = .12f - duration * remainingFraction;
+            if (shortfall <= 1e-6f)
+                return; // A reset with no time advance must not spend rounding noise.
+            const float extra = std::min(shortfall, extensionBudget);
+            duration += extra / remainingFraction;
+            extensionBudget -= extra;
+        }
+
         class RagdollRecovery final : public osg::NodeCallback
         {
             osg::Matrixf mFrom,mFallback;
             std::shared_ptr<float> mProgress;
             bool mDriven=false;
+            float mStartProgress = 0.f;
         public:
             RagdollRecovery(const osg::Matrixf& from, const osg::Matrixf& fallback, std::shared_ptr<float> progress)
                 :mFrom(from),mFallback(fallback),mProgress(std::move(progress)) {}
             void setDriven(bool value) {mDriven=value;}
+            void rebase(const osg::Matrixf& pose)
+            {
+                mFrom = pose;
+                mStartProgress = *mProgress;
+            }
             void finish(osg::MatrixTransform* node) {if (!mDriven) node->setMatrix(mFallback);}
             void operator()(osg::Node* node, osg::NodeVisitor* visitor) override
             {
@@ -2077,7 +2114,9 @@ namespace MWRender
                     mFrom.decompose(p0,q0,s0,so0);target.decompose(p1,q1,s1,so1);
                     const auto fromStretch=mFrom*osg::Matrixf::inverse(osg::Matrixf::rotate(q0)*osg::Matrixf::translate(p0));
                     const auto toStretch=target*osg::Matrixf::inverse(osg::Matrixf::rotate(q1)*osg::Matrixf::translate(p1));
-                    const float w=*mProgress;osg::Quat q;q.slerp(w,q0,q1);
+                    const float w = std::clamp((*mProgress - mStartProgress)
+                            / std::max(1.f - mStartProgress, 1e-6f), 0.f, 1.f);
+                    osg::Quat q;q.slerp(w,q0,q1);
                     osg::Matrixf stretch;
                     for (int row=0;row<3;++row) for (int col=0;col<3;++col)
                         stretch(row,col)=fromStretch(row,col)*(1-w)+toStretch(row,col)*w;
@@ -2095,6 +2134,7 @@ namespace MWRender
             return;
         for (const auto& [node,callback]:mRagdollRecoveryControllers) node->removeUpdateCallback(callback);
         mRagdollRecoveryControllers.clear();mRagdollRecoveryProgress.reset();
+        mRagdollRecoveryExtensionBudget = 0.f;
         mRagdollLocalPose.clear();
         for (const auto& [name, node] : getNodeMap())
             mRagdollLocalPose.emplace_back(node, node->getMatrix());
@@ -2113,6 +2153,7 @@ namespace MWRender
         {
             mRagdollRecoveryProgress=std::make_shared<float>(0.f);
             mRagdollRecoveryDuration=recoveryDuration;
+            mRagdollRecoveryExtensionBudget = .15f;
             for (const auto& [node,local]:mRagdollLocalPose)
                 recovery.emplace_back(node,new RagdollRecovery(node->getMatrix(),local,mRagdollRecoveryProgress));
         }
@@ -2295,7 +2336,18 @@ namespace MWRender
         }
         mDeferredActiveGroupReset = false;
         restoreTransientPose();
-        for (const auto& [node,callback]:mRagdollRecoveryControllers) node->removeUpdateCallback(callback);
+        if (mRagdollRecoveryProgress && !mRagdollRecoveryControllers.empty())
+            retainRagdollRecoveryTime(*mRagdollRecoveryProgress,
+                mRagdollRecoveryDuration, mRagdollRecoveryExtensionBudget);
+        for (const auto& [node,callback]:mRagdollRecoveryControllers)
+        {
+            // A new hit/locomotion target must start from the displayed blend,
+            // not re-evaluate the old physical start against a new target.
+            if (mRagdollRecoveryProgress && *mRagdollRecoveryProgress > 0.f && *mRagdollRecoveryProgress < 1.f)
+                dynamic_cast<RagdollRecovery*>(callback.get())->rebase(
+                    static_cast<osg::MatrixTransform*>(node.get())->getMatrix());
+            node->removeUpdateCallback(callback);
+        }
         if (mRagdollPose)
             mStates.clear();
         // remove all previous external controllers from the scene graph
@@ -2393,8 +2445,9 @@ namespace MWRender
                     osg::ref_ptr<osg::Node> node = getNodeMap().at(
                         it->first); // this should not throw, we already checked for the node existing in addAnimSource
 
-                    const bool useSmoothAnims = Settings::game().mSmoothAnimTransitions
-                        || animsrc->mImportedNpcBlending || npcFallbackHistory;
+                    const bool useSmoothAnims = (Settings::game().mSmoothAnimTransitions
+                        || animsrc->mImportedNpcBlending || npcFallbackHistory)
+                        && !(player && animsrc->mImportedFamilyArms && !playerArm);
 
                     osg::Callback* callback = it->second->getAsCallback();
                     // Keep a newly created item callback alive until the node
@@ -2480,8 +2533,8 @@ namespace MWRender
                             && (useSmoothAnims || slideArmState || clinchArmState || familyArmState || bodyCrouchState || primaryCrouchNode))
                         {
                             auto rules = bodyCrouchState ? bodyCrouchBlendRules(useSmoothAnims ? animsrc->mAnimBlendRules : nullptr) : clinchArmState ? (animsrc->mImportedFarArms ? familyClinchArmBlendRules() : clinchArmBlendRules())
-                                : useSmoothAnims ? poseRules
                                 : slideArmState ? slideArmBlendRules(stateData.mGroupname, stateData.mStartKey)
+                                : useSmoothAnims ? poseRules
                                 : familyArmState ? animsrc->mAnimBlendRules : nullptr;
                             if (primaryCrouchNode)
                                 rules = primaryCrouchBlendRules(
@@ -3142,6 +3195,10 @@ namespace MWRender
                     node->removeUpdateCallback(callback);
                 }
                 mRagdollRecoveryControllers.clear();mRagdollRecoveryProgress.reset();
+                mRagdollRecoveryExtensionBudget = 0.f;
+                // Seed normal pose history with the completed get-up before
+                // its next transition asks for a blend from that state.
+                resetActiveGroups();
                 setActive(mRequestedActive);
             }
         }

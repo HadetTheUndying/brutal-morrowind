@@ -482,6 +482,7 @@ namespace MWPhysics
         struct RagdollAnimationSample
         {
             std::map<std::string, osg::Matrixf, std::less<>> bones;
+            std::map<std::string, osg::Matrixf, std::less<>> scratchBones;
             std::map<std::string, std::pair<osg::Vec3f, osg::Vec3f>, std::less<>> motion;
             osg::Vec3f renderedRootPosition;
             float deadAge = 0.f;

@@ -51,8 +51,11 @@ local function projectile(weapon)
     local kind=types.Weapon.record(weapon).type
     return kind==types.Weapon.TYPE.MarksmanBow or kind==types.Weapon.TYPE.MarksmanThrown
 end
-local function projectileSpent()
-    return reservedProjectile and reservation and available and query(self,true)==reservation
+local function reservationSpent()
+    -- Native melee resolution consumes the token before its asynchronous Lua
+    -- receipt arrives, just as a projectile release does. Neither can reserve
+    -- a second super action in that gap.
+    return reservation and available and query(self,true)==reservation
 end
 local function visible()
     return settings.get('adrenalineEnabled') and not types.Actor.isDead(self) and not I.UI.getMode() and I.UI.isHudVisible()
@@ -124,7 +127,7 @@ end
 -- retain the charge; a miss never reserves it in the first place.
 local function reserveSuperKick(id)
     if not settings.get('superKickEnabled') or not settings.get('adrenalineEnabled') or not settings.get('ragdollEnabled')
-        or pendingKick or pendingThrow or projectileSpent() or meter<CAPACITY or not visible() or not types.Actor.canMove(self)
+        or pendingKick or pendingThrow or reservationSpent() or meter<CAPACITY or not visible() or not types.Actor.canMove(self)
         or types.Actor.isSwimming(self) or type(id)~='number' or id<1 or id%1~=0
         or id>9007199254740991 then return false end
     clearReservation()
@@ -238,7 +241,7 @@ local function applyThrowSpend()
 end
 local function canReserveThrow()
     return settings.get('adrenalineEnabled') and not types.Actor.isDead(self)
-        and meter>=CAPACITY and not pendingKick and not pendingThrow and not projectileSpent()
+        and meter>=CAPACITY and not pendingKick and not pendingThrow and not reservationSpent()
 end
 local function spendThrow()
     return canReserveThrow() and applyThrowSpend()
@@ -261,7 +264,7 @@ return {
     interface={version=9,bonus=function() self:sendEvent('BrutalAdrenalineBonus',{}) end,fill=fill,
         reserveSuperKick=reserveSuperKick,spendThrow=spendThrow,reserveThrow=reserveThrow,
         cancelThrow=function(id) throwResolved({throwId=id,released=false}) end,status=function()
-        return {amount=meter,capacity=CAPACITY,ready=meter>=CAPACITY and not pendingKick and not pendingThrow and not projectileSpent(),apiAvailable=available,
+        return {amount=meter,capacity=CAPACITY,ready=meter>=CAPACITY and not pendingKick and not pendingThrow and not reservationSpent(),apiAvailable=available,
             superKickPending=pendingKick,superKicks=superKicks,rejectedKicks=rejectedKicks,lastKickId=lastKickId,
             token=available and query(self) or '',gains=gains,spent=spent,hudVisible=hud.isVisible(),
             fxVisible=fx.isVisible(),decayElapsed=decayElapsed,decayInterval=DECAY_INTERVAL,
@@ -320,7 +323,7 @@ return {
         -- A save between contact and its queued receipt must not duplicate a
         -- reserved charge. Pending attacks themselves are transient on reload.
         onSave=function()
-            return {amount=(pendingKick or projectileSpent()) and 0 or meter,decayElapsed=decayElapsed,throwId=pendingThrow}
+            return {amount=(pendingKick or reservationSpent()) and 0 or meter,decayElapsed=decayElapsed,throwId=pendingThrow}
         end,
         onLoad=function(data)
             pendingKick,lastKickId=nil,nil

@@ -431,7 +431,21 @@ namespace MWMechanics
                 auto health = stats.getHealth();
                 health.setCurrent(0.f);
                 stats.setHealth(health);
-                attributeLethalMagicKill(ptr, attacker);
+                attributeLethalMagicKill(ptr, attacker, true);
+                // Creatures without a local combat script have no HitAction to
+                // attach its melee launch. The deferred kill still needs a
+                // native ragdoll after the same two-frame safety interval.
+                osg::Vec3f forward(0.f, 1.f, 0.f);
+                if (!attacker.isEmpty())
+                {
+                    const osg::Vec3f delta = ptr.getRefData().getPosition().asVec3()
+                        - attacker.getRefData().getPosition().asVec3();
+                    forward.set(delta.x(), delta.y(), 0.f);
+                    if (forward.normalize() < 1e-3f)
+                        forward.set(0.f, 1.f, 0.f);
+                }
+                startMagicLethalRagdoll(ptr, forward * 180.f + osg::Vec3f(0.f, 0.f, 60.f),
+                    getMeleeTorsoPosition(ptr));
                 return;
             }
         }

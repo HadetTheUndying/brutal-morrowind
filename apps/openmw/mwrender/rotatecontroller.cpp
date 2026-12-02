@@ -27,6 +27,14 @@ namespace MWRender
         mOffset = offset;
     }
 
+    void RotateController::restoreTransientPose()
+    {
+        osg::ref_ptr<osg::MatrixTransform> node;
+        if (mSourceNode.lock(node))
+            node->setMatrix(mSourceMatrix);
+        mSourceNode = nullptr;
+    }
+
     void RotateController::operator()(osg::MatrixTransform* node, osg::NodeVisitor* nv)
     {
         if (!mEnabled)
@@ -35,6 +43,11 @@ namespace MWRender
             return;
         }
         osg::Matrix matrix = node->getMatrix();
+        if (mTransientPose)
+        {
+            mSourceNode = node;
+            mSourceMatrix = matrix;
+        }
 
         osg::Quat worldOrient;
         osg::Matrixf worldMat;
@@ -60,8 +73,9 @@ namespace MWRender
             // The carrier is an animated ancestor, so its callback has already run.
             // Its body/head translation remains outside the view-pitch rotation.
             osg::Vec3f pivot = mPivotProvider ? mPivotProvider() : mRotationPivot;
-            if (mRotationCarrier)
-                pivot += mRotationCarrier->getMatrix().getTrans();
+            osg::ref_ptr<const osg::MatrixTransform> carrier;
+            if (mRotationCarrier.lock(carrier))
+                pivot += carrier->getMatrix().getTrans();
             postPivot = pivot;
             if (mPivotTargetBlend > 0.f)
             {

@@ -103,6 +103,7 @@ namespace MWMechanics
         signed char mDeathAnimation = -1;
 
         bool mTeleported = false;
+        void resetBrutalCombatState();
 
     public:
         CreatureStats();

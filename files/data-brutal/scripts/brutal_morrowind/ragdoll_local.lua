@@ -16,6 +16,7 @@ local HEAVY_TWO_HAND = {
     [W.LongBladeTwoHand] = true,
     [W.AxeTwoHand] = true,
     [W.BluntTwoClose] = true,
+    [W.BluntTwoWide] = true,
     [W.SpearTwoWide] = true,
 }
 local DIAGONAL_CHOP = {
@@ -42,7 +43,7 @@ local function deathVelocity()
 end
 I.Combat.addOnHitHandler(function(attack)
     if not settings.get('ragdollEnabled') then return end
-    if attack.successful and not attack.brutalBlocked
+    if attack.successful and (not attack.brutalBlocked or attack.brutalOnStrikeMagic)
         and (((attack.damage or {}).health or 0) > 0 or attack.brutalOnStrikeMagic)
         and attack.attacker and attack.attacker:isValid() then
         authoredVelocity = nil

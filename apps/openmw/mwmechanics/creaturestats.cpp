@@ -188,9 +188,11 @@ namespace MWMechanics
                 // Hold instant on-strike magic deaths at 1 HP for one frame so the
                 // matching weapon HitAction owns ragdoll impulse, blood and dismemberment.
                 if (!mBrutalDeferredOnStrikeKill)
+                {
                     mBrutalDeferredOnStrikeHealth = std::max(1.f, previousHealth);
-                mBrutalDeferredOnStrikeKill = true;
-                mBrutalDeferredOnStrikeTicks = 2;
+                    mBrutalDeferredOnStrikeKill = true;
+                    mBrutalDeferredOnStrikeTicks = 2;
+                }
                 mDynamic[index].setCurrent(1.f);
                 return;
             }
@@ -281,11 +283,7 @@ namespace MWMechanics
     {
         if (mDead)
         {
-            mBrutalPlayerDeathPush = {};
-            mBrutalDeferOnStrikeLethal = mBrutalDeferredOnStrikeKill = false;
-            mBrutalDeferredOnStrikeTicks = 0;
-            mBrutalDeferredOnStrikeHealth = 0.f;
-            mBrutalDeferredOnStrikeAttacker = {};
+            resetBrutalCombatState();
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
             mDeathAnimationFinished = false;
@@ -581,8 +579,10 @@ namespace MWMechanics
         state.mMissingACDT = false;
     }
 
-    void CreatureStats::readState(const ESM::CreatureStats& state)
+    void CreatureStats::resetBrutalCombatState()
     {
+        // Presentation, live action ownership and timestamps belong to the old
+        // actor life/scene. Keep Lua configuration (gait and clinch policy).
         mBrutalStamina = {};
         mBrutalHitReaction = {};
         mBrutalMissileAimed = mBrutalMissileGuard = false;
@@ -612,7 +612,7 @@ namespace MWMechanics
         mBrutalAdrenalineEffectActive = false;
         // Paired actions and their receipts belong to the old live scene, never
         // to a saved actor. Lua reconfigures the supported player rig after load.
-        mBrutalClinchEnabled = mBrutalClinchActive = mBrutalClinchInterrupted = mBrutalClinchReleaseUse = false;
+        mBrutalClinchActive = mBrutalClinchInterrupted = mBrutalClinchReleaseUse = false;
         mBrutalClinchBlendOut = 0.f;
         mBrutalClinchOpponent = {};
         mBrutalClinchId = mBrutalClinchLastResultId = 0;
@@ -623,6 +623,40 @@ namespace MWMechanics
         mBrutalClinchInterruptReason.clear();
         mBrutalClinchApplyingLossDamage = false;
         mBrutalClinchVelocity = {};
+        mBrutalAdrenalineArrestCombat = false;
+        mBrutalCarryingObject = false;
+        mBrutalBlockRequested = mBrutalBlockRaised = mBrutalBlockImpact = false;
+        mBrutalPerfectShieldBlock = mBrutalParry = mBrutalParried = false;
+        mBrutalBlockRaisedAt = -1.;
+        mBrutalBlockLoweredAt = -1e9;
+        mBrutalParryResult = 0;
+        mBrutalOffhandStrike = mBrutalFastStrike = false;
+        mBrutalComboMultiplier = 1.f;
+        mBrutalShieldRush = mBrutalRushStrike = mBrutalFallStrike = false;
+        mBrutalSlashRight = mBrutalSlideAttack = false;
+        mBrutalSlideRequested = mBrutalSliding = mBrutalSlideLow = false;
+        mBrutalSlideBlocked = mBrutalSlideDownhill = false;
+        mBrutalSlideGroundNormal = mBrutalSlideGroundPoint = {};
+        mBrutalSlidePhase = 0;
+        mBrutalSlideBlend = 0.f;
+        mBrutalFastPressure = 0;
+        mBrutalLastFastPressureAt = -1e9;
+        mBrutalGuardReactAt = mBrutalGuardUntil = mBrutalGuardCooldownUntil = mBrutalGuardBrokenUntil = 0.;
+        mBrutalNpcGuardRequested = mBrutalGuardBreakingAttack = mBrutalBlockAttackBracing = false;
+        mBrutalGuardBlocks = mBrutalKicksTaken = mBrutalBlockedByTarget = 0;
+        mBrutalLastKickTakenAt = mBrutalLastBlockedByTargetAt = -1e9;
+        mBrutalPickupPhase = mBrutalPickups = 0;
+        mBrutalPickupTarget = {};
+        mBrutalPickupTable = false;
+        mBrutalBackstabLastDamage = 0.f;
+        mBrutalBackstabKills = 0;
+        mBrutalAttackKind = 1;
+    }
+
+    void CreatureStats::readState(const ESM::CreatureStats& state)
+    {
+        resetBrutalCombatState();
+        mBrutalClinchEnabled = false;
         if (!state.mMissingACDT)
         {
             for (size_t i = 0; i < state.mAttributes.size(); ++i)

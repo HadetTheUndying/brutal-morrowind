@@ -138,7 +138,7 @@ namespace SceneUtil
         const std::function<std::optional<osg::Matrixf>(std::string_view)>& boneWorld, bool positionsOnly,
         bool dynamicArraysOnly, const std::optional<osg::Vec3d>& referenceOrigin)
     {
-        if (!mData || !mSourceGeometry) return {};
+        if (!mData || !mSourceGeometry || path.size() < 2) return {};
         auto skel = std::find_if(path.begin(), path.end(), [](osg::Node* n) {
             return dynamic_cast<Skeleton*>(n) != nullptr;
         });
@@ -155,6 +155,10 @@ namespace SceneUtil
             if ((*skinRoot)->getName() != getName()) ++skinRoot;
         }
         else ++skinRoot;
+        // A directly attached, unnamed rig may have the same name as its
+        // skeleton. Never put the compensation endpoint before its beginning.
+        if (skinRoot <= skel)
+            skinRoot = skel + 1;
         osg::Matrix compensation;
         for (auto it = skel + 1; it != skinRoot; ++it)
             if (const auto* transform = (*it)->asTransform())

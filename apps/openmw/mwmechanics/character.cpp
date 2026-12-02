@@ -713,7 +713,8 @@ namespace MWMechanics
         bool knockdown = stats.getKnockedDown();
         stats.mBrutalHitReaction.observe(recovery || knockdown || knockout || isRecovery(),
             isBrutalMeleeAttackActive(), brutalSimulationTime());
-        bool block = stats.getBlock() && !knockout && !recovery && !knockdown;
+        bool block = stats.getBlock() && !knockout && !recovery && !knockdown
+            && !isBrutalNpcActionActive();
         bool isSwimming = world->isSwimming(mPtr);
 
         stats.setBlock(false);
@@ -1486,6 +1487,7 @@ namespace MWMechanics
         cancelBackstab(false);
         cancelGroundFinisher();
         cancelBrutalCombo();
+        cancelBrutalNpcAction();
         if (mAnimation)
         {
             persistAnimationState();
@@ -2969,6 +2971,8 @@ namespace MWMechanics
                 && mBrutalCombo == BrutalCombo::None && !isScriptedAnimPlaying())
             {
                 cancelBrutalAttackForBlock();
+                mAnimation->setPitchFactor(0.f);
+                mAnimation->setAccurateAiming(false);
                 return false;
             }
         }
@@ -2998,8 +3002,24 @@ namespace MWMechanics
         if (mPtr.getClass().getCreatureStats(mPtr).mBrutalBlockRequested || isScriptedAnimPlaying()
             || mAnimation->isPlaying("brutal_kick1h") || mAnimation->isPlaying("brutal_kick1h_low"))
             resetBrutalFastContinuation();
-        const bool sliding = mPtr == getPlayer()
+        bool sliding = mPtr == getPlayer()
             && mPtr.getClass().getCreatureStats(mPtr).mBrutalSlidePhase != 0;
+        if (sliding)
+        {
+            int currentType = ESM::Weapon::None;
+            const auto current = getActiveWeapon(mPtr, &currentType);
+            const auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
+            const MWWorld::Ptr currentWeapon = current == inventory.end() ? MWWorld::Ptr() : *current;
+            // A hotkey can change the equipped item before the controller's
+            // weapon cache. End the old slide before Lua can assign its foot
+            // contact to a new blade whose animation has not been installed.
+            if (currentType != mWeaponType || currentWeapon != mWeapon)
+            {
+                cancelAttackForKick();
+                cancelBrutalSlide();
+                sliding = false;
+            }
+        }
         if (sliding && !isBrutalOneHanded(mWeaponType))
             return false;
         // If the current animation is scripted, we can't do anything here.
@@ -4745,6 +4765,24 @@ namespace MWMechanics
                                     delta.y() *= (dist - 10.f) / 16.f;
                             }
                         }
+                        if (isBrutalNpcActionOffensive() && delta.length2() > 1e-6f)
+                        {
+                            // Authored attack travel must obey the same ledge
+                            // safety as dodges. Recheck the next planted foot:
+                            // the opponent can move/turn after action selection.
+                            const auto& position = mPtr.getRefData().getPosition();
+                            osg::Vec3f step(delta.x(), delta.y(), 0.f);
+                            step = osg::Quat(position.rot[2], osg::Vec3f(0, 0, -1)) * step;
+                            const float travel = step.normalize();
+                            const auto half = world->getHalfExtents(mPtr);
+                            const auto foot = position.asVec3()
+                                + step * (travel + std::min(half.x(), half.y()) * .75f + 4.f);
+                            const auto floor = world->getRayCasting()->castRay(foot + osg::Z_AXIS * 24.f,
+                                foot - osg::Z_AXIS * 48.f, sFinisherGround);
+                            if (!floor.mHit || floor.mHitNormal.z() < .5f
+                                || world->isUnderwater(mPtr.getCell(), floor.mHitPos + osg::Z_AXIS))
+                                delta = {};
+                        }
                         movement.x() = delta.x() / duration;
                         movement.y() = delta.y() / duration;
                     }
@@ -5270,6 +5308,7 @@ namespace MWMechanics
         {
             const auto world = MWBase::Environment::get().getWorld();
             if (target.isEmpty() || !target.getRefData().isEnabled() || !target.getRefData().getBaseNode()
+                || !target.getClass().isMobile(target)
                 || target.getClass().getCreatureStats(target).isDead()
                 || !target.getClass().getCreatureStats(target).mBrutalClinchOpponent.ptrOrEmpty().isEmpty()
                 || !isInMeleeReach(attacker, target, reach) || !world->isOnGround(attacker)
@@ -5356,7 +5395,8 @@ namespace MWMechanics
         if (Settings::game().mBrutalCombatSounds)
             env.getSoundManager()->playSound3D(target, ESM::RefId::stringRefId("Brutal Kick Hit"), 1.f, 1.f);
         env.getLuaManager()->onHit(mPtr, target, {}, {}, -1, 1.f, 5.f, true,
-            getMeleeTorsoPosition(target), true, DamageSourceType::Melee);
+            getMeleeTorsoPosition(target), true, DamageSourceType::Melee,
+            0, false, false, -1, false, nullptr, false, false, Settings::game().mBrutalCombatSounds);
     }
 
     bool CharacterController::hasBrutalNpcAction(BrutalNpcAction action) const
@@ -5426,6 +5466,11 @@ namespace MWMechanics
 
     void CharacterController::cancelBrutalNpcAction()
     {
+        // The controller can be replaced while its transient brace lives in
+        // CreatureStats. Clear it even if this controller owns no action.
+        // During world teardown cleared CustomData must never be recreated.
+        if (mPtr.getRefData().getCustomData() && mPtr.getClass().isActor())
+            mPtr.getClass().getCreatureStats(mPtr).mBrutalBlockAttackBracing = false;
         if (mBrutalNpcAction == BrutalNpcAction::None && mBrutalNpcActionGroup.empty())
             return;
         if (mAnimation && !mBrutalNpcActionGroup.empty())
@@ -5439,8 +5484,6 @@ namespace MWMechanics
         mBrutalNpcActionHit2Done = false;
         mBrutalNpcActionBraceEnded = false;
         mBrutalNpcActionPrevTime = 0.f;
-        if (mPtr.getClass().isActor())
-            mPtr.getClass().getCreatureStats(mPtr).mBrutalBlockAttackBracing = false;
     }
 
     bool CharacterController::startBrutalNpcAction(BrutalNpcAction action, const MWWorld::Ptr& target)
@@ -5448,6 +5491,11 @@ namespace MWMechanics
         if (action == BrutalNpcAction::None || !Settings::game().mDarkMessiahNpcCombat
             || !mPtr.getClass().isNpc() || mPtr == getPlayer() || !mAnimation
             || mBrutalNpcAction != BrutalNpcAction::None)
+            return false;
+        // A kick/bash cannot displace an immobile creature. Reject before
+        // taking fatigue or replacing its weapon pose so AI can choose a blow.
+        if ((action == BrutalNpcAction::ShieldBash || action == BrutalNpcAction::MeleeKick)
+            && (target.isEmpty() || !target.getClass().isMobile(target)))
             return false;
         const std::string_view group = brutalNpcActionGroupName(action);
         if (group.empty() || !mAnimation->hasAnimation(group))
@@ -5504,11 +5552,15 @@ namespace MWMechanics
         if (Settings::game().mBrutalStamina && fatigue.getCurrent() < std::max(1.f, fatigueCost * 0.5f))
             return false;
 
-        if (minorRecovery)
+        if (minorRecovery || mHitState == CharState_Block)
         {
+            // The stock shield recoil uses Priority_Block above the authored
+            // full-body action. Its left-arm layer must not survive into bash
+            // or Block_attack and pin the shield in the old pose.
             resetCurrentHitState();
             stats.setHitRecovery(false);
         }
+        stats.setBlock(false);
         if (!mCurrentWeapon.empty())
             mAnimation->disable(mCurrentWeapon);
         if (!mBrutalNpcGuardGroup.empty())
@@ -7348,6 +7400,7 @@ namespace MWMechanics
         // A reload discarded the former set's clips even when the right-hand
         // item and combo option stayed the same. No action may outlive them.
         cancelBrutalCombo();
+        cancelBrutalNpcAction();
         if (!Settings::game().mBrutalSlide) cancelBrutalSlide();
         clearAnimQueue();
 

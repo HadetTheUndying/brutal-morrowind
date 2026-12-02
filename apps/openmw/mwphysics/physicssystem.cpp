@@ -1497,14 +1497,16 @@ namespace MWPhysics
             }
             auto* animation = world->getAnimation(ptr);
             if (!animation) { mRagdollAnimation.erase(ref); continue; }
-            Ragdoll::BoneMatrices bones;
+            auto& sample = mRagdollAnimation[ref];
+            auto& bones = sample.scratchBones;
+            bool missingBone = false;
             for (const auto& name : Ragdoll::getRequiredBones())
             {
                 const auto bone = animation->getBoneWorldMatrix(name);
-                if (!bone) { bones.clear(); break; }
-                bones.emplace(name, *bone);
+                if (!bone) { missingBone = true; break; }
+                bones[name] = *bone;
             }
-            if (bones.empty()) { mRagdollAnimation.erase(ref); continue; }
+            if (missingBone) { mRagdollAnimation.erase(ref); continue; }
             // Read the scene root through the same live world-path convention
             // as getBoneWorldMatrix, rather than mixing record/physics coordinates
             // with the evaluated rendered bones.
@@ -1518,13 +1520,12 @@ namespace MWPhysics
                 finiteRoot = finiteRoot && std::isfinite(rootWorld.ptr()[i]);
             if (!finiteRoot) { mRagdollAnimation.erase(ref); continue; }
             const auto renderedRootPosition = rootWorld.getTrans();
-            auto& sample = mRagdollAnimation[ref];
             if (sample.deadAge > 0.f) sample.bones.clear(); // resurrection starts a fresh sample pair
             sample.deadAge = 0.f;
             sample.motion = sample.bones.empty() ? Ragdoll::BoneMotion{}
                 : Ragdoll::sampleAnimationMotion(sample.bones, bones,
-                    renderedRootPosition - sample.renderedRootPosition, duration);
-            sample.bones = std::move(bones);
+                    renderedRootPosition - sample.renderedRootPosition, duration, std::move(sample.motion));
+            sample.bones.swap(bones);
             sample.renderedRootPosition = renderedRootPosition;
         }
     }
@@ -1605,8 +1606,8 @@ namespace MWPhysics
                 cancel.push_back(ptr);
                 continue;
             }
-            auto poses = ragdoll->getBonePoses();
-            auto position = ragdoll->getActorPosition(ptr.getRefData().getPosition().asVec3());
+            auto poses = ragdoll->getBonePoses(std::nullopt, true);
+            auto position = ragdoll->getActorPosition();
             if (position && ptr.getClass().getCreatureStats(ptr).isDead())
             {
                 // A corpse's standing pelvis offset places its reference below
@@ -1664,7 +1665,15 @@ namespace MWPhysics
                     && push.age>=2.f && (push.settled>=.35f || (mWaterEnabled && z<mWaterHeight))
                     && stats.getFatigue().getCurrent()>=0.f && stats.getFatigue().getBase()>0.f) recover.push_back(ptr);
             }
-            if (position || diedWhileDown)
+            // Actor origin and articulated pose are independent: a settled pelvis
+            // can still have a moving arm, while a fully sleeping corpse needs neither.
+            if (position && (*position - ptr.getRefData().getPosition().asVec3()).length2() < 1e-8f)
+                position.reset();
+            // Reanchoring the scene root still needs the cached world-space
+            // skeleton even when the physical parts themselves did not move.
+            if (position && poses.empty())
+                poses = ragdoll->getLastBonePoses();
+            if (position || !poses.empty() || diedWhileDown)
                 updates.push_back({ptr, position, std::move(poses), diedWhileDown});
         }
         for (const auto& ptr : cancel)
@@ -1804,12 +1813,14 @@ namespace MWPhysics
         struct RecoveryClearanceCallback final : btCollisionWorld::ContactResultCallback
         {
             const btCollisionObject* selfActor = nullptr;
+            const btCollisionObject* probe = nullptr;
             btVector3 contactSum{ 0, 0, 0 };
             btScalar maxX = 0, maxY = 0, maxZ = 0;
             btScalar minDistance = 0;
 
-            explicit RecoveryClearanceCallback(const btCollisionObject* self)
+            RecoveryClearanceCallback(const btCollisionObject* self, const btCollisionObject* testProbe)
                 : selfActor(self)
+                , probe(testProbe)
             {
                 m_collisionFilterGroup = CollisionType_Actor;
                 m_collisionFilterMask = CollisionType_World | CollisionType_HeightMap | CollisionType_Door;
@@ -1828,12 +1839,15 @@ namespace MWPhysics
                 return ContactResultCallback::needsCollision(proxy);
             }
 
-            btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper*, int, int,
+            btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper* object0, int, int,
                 const btCollisionObjectWrapper*, int, int) override
             {
                 if (contact.m_distance1 >= 0)
                     return 0;
-                const btVector3 delta = contact.m_normalWorldOnB * -contact.m_distance1;
+                // Compound convex collision algorithms can report the probe as
+                // manifold body B even though contactTest received it first.
+                const btScalar sign = object0->getCollisionObject() == probe ? btScalar(1) : btScalar(-1);
+                const btVector3 delta = contact.m_normalWorldOnB * (-contact.m_distance1 * sign);
                 contactSum += delta;
                 maxX = std::max(std::abs(delta.x()), maxX);
                 maxY = std::max(std::abs(delta.y()), maxY);
@@ -1849,7 +1863,7 @@ namespace MWPhysics
             probe.setCollisionShape(shape);
             btTransform transform(rotation, Misc::Convert::toBullet(footPos + centerOffset));
             probe.setWorldTransform(transform);
-            RecoveryClearanceCallback cb(actor->getCollisionObject());
+            RecoveryClearanceCallback cb(actor->getCollisionObject(), &probe);
             mTaskScheduler->contactTest(&probe, cb);
             minDist = float(cb.minDistance);
             btVector3 delta = cb.contactSum;

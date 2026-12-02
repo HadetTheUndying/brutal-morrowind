@@ -1914,10 +1914,16 @@ namespace MWMechanics
         if (!stats.mBrutalNpcGuardRequested && !mAttack && characterController.readyToStartAttack())
             mAttackCooldown = std::max(0.f, mAttackCooldown - duration);
         // AttackRythmMinTime/MaxTime: alternate the calm and berserk attack rhythm.
-        mDmRhythmTimer -= duration;
+        if (mDmRhythmTimer > 0.f)
+        {
+            mDmRhythmTimer -= duration;
+            if (mDmRhythmTimer <= 0.f)
+                mDmBerserk = !mDmBerserk;
+        }
         if (mDmRhythmTimer <= 0.f)
         {
-            mDmBerserk = !mDmBerserk;
+            // The first interval starts in the declared calm state. Zero is
+            // an uninitialised clock, not a completed calm interval.
             mDmRhythmTimer = 10.f + 5.f * Misc::Rng::rollClosedProbability(prng);
         }
         // PlayerNoAttackDelayToGoBersekerMode: a passive opponent invites the berserk rhythm.

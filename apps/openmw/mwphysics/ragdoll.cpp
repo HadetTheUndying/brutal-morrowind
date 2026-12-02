@@ -232,7 +232,7 @@ namespace MWPhysics
     }
 
     Ragdoll::BoneMotion Ragdoll::sampleAnimationMotion(const BoneMatrices& previous, const BoneMatrices& current,
-        const osg::Vec3f& actorTranslation, float duration)
+        const osg::Vec3f& actorTranslation, float duration, BoneMotion result)
     {
         const auto center = [](const BoneMatrices& bones, const PartDef& def) {
             const osg::Vec3f start = bones.at(std::string(def.mBone)).getTrans();
@@ -241,7 +241,6 @@ namespace MWPhysics
             if (up.normalize() < 1e-3f) up = osg::Vec3f(0, 0, 1);
             return start + up * 7.f;
         };
-        BoneMotion result;
         for (const auto& def : sPartDefs)
         {
             osg::Vec3f p, scale; osg::Quat oldRotation, rotation, stretch;
@@ -250,7 +249,7 @@ namespace MWPhysics
             const auto motion = RagdollEnhancement::animationMotion(Misc::Convert::toBullet(center(previous, def)),
                 Misc::Convert::toBullet(center(current, def)), Misc::Convert::toBullet(oldRotation),
                 Misc::Convert::toBullet(rotation), Misc::Convert::toBullet(actorTranslation), duration);
-            result.emplace(def.mBone, std::pair(Misc::Convert::toOsg(motion.linear), Misc::Convert::toOsg(motion.angular)));
+            result[std::string(def.mBone)] = std::pair(Misc::Convert::toOsg(motion.linear), Misc::Convert::toOsg(motion.angular));
         }
         return result;
     }
@@ -801,6 +800,9 @@ namespace MWPhysics
         mJoints.erase(found);
         mJointFriction = std::move(friction);
         mHeadDetached = true;
+        mAppliedConfig.reset();
+        mLastRenderedTransforms.clear();
+        mLastPublishedTransforms.clear();
         configureEnhancement();
 
         const auto renderMatrix = [&](const btTransform& body) {
@@ -906,6 +908,9 @@ namespace MWPhysics
         mJoints.erase(found);
         mJointFriction = std::move(friction);
         mTorsoDetached = true;
+        mAppliedConfig.reset();
+        mLastRenderedTransforms.clear();
+        mLastPublishedTransforms.clear();
         return true;
     }
 
@@ -956,6 +961,9 @@ namespace MWPhysics
         });
         mJointFriction = std::move(friction);
         mSeveredLimbsMask = mask;
+        mAppliedConfig.reset();
+        mLastRenderedTransforms.clear();
+        mLastPublishedTransforms.clear();
         return true;
     }
 
@@ -997,7 +1005,8 @@ namespace MWPhysics
         return state;
     }
 
-    std::vector<std::pair<std::string, osg::Matrixf>> Ragdoll::getBonePoses(std::optional<float> interpolation) const
+    std::vector<std::pair<std::string, osg::Matrixf>> Ragdoll::getBonePoses(
+        std::optional<float> interpolation, bool onlyChanged) const
     {
         // One lock spans the entire articulated body, so joints cannot mix physics steps.
         std::vector<btTransform> rendered;
@@ -1009,12 +1018,22 @@ namespace MWPhysics
             mMaxSpeed = std::max(mMaxSpeed, float(mLinearVelocities[i].length()));
             mMaxAngularSpeed = std::max(mMaxAngularSpeed, float(mAngularVelocities[i].length()));
         }
+        // Sleeping bodies retain their evaluated matrices. Avoid dirtying every
+        // bone and its bounds merely because another render frame has elapsed.
+        // Cache-only diagnostics/constructor reads must not consume a pose before
+        // moveNpcRagdolls publishes it to the live skeleton.
+        const bool publish = !onlyChanged || rendered != mLastPublishedTransforms;
+        if (onlyChanged && publish)
+            mLastPublishedTransforms = rendered;
+        if (rendered == mLastRenderedTransforms)
+            return publish ? mLastPoses : std::vector<std::pair<std::string, osg::Matrixf>>();
+        mLastRenderedTransforms = std::move(rendered);
         mLastPoses.clear();
         mLastPoses.reserve(mParts.size());
         for (size_t i = 0; i < mParts.size(); ++i)
         {
             const auto& part = mParts[i];
-            const auto& body=rendered[i];
+            const auto& body=mLastRenderedTransforms[i];
             mLastPoses.emplace_back(part->mBone,part->mRenderFromBody
                 *osg::Matrixf::rotate(Misc::Convert::toOsg(body.getRotation()))
                 *osg::Matrixf::translate(Misc::Convert::toOsg(body.getOrigin())));
@@ -1211,7 +1230,10 @@ namespace MWPhysics
         if (!std::isfinite(config.softStrength) || !std::isfinite(config.toneStrength)
             || !std::isfinite(config.impactStrength))
             throw std::runtime_error("Non-finite ragdoll profile strength");
+        if (mAppliedConfig && *mAppliedConfig == config)
+            return;
         mTaskScheduler->configureRagdoll(mJointFriction.get(), config);
+        mAppliedConfig = config;
     }
 
     std::map<std::string, double> Ragdoll::getEnhancementState() const
@@ -1362,7 +1384,7 @@ namespace MWPhysics
         return result;
     }
 
-    std::optional<osg::Vec3f> Ragdoll::getActorPosition(const osg::Vec3f& actorPosition)
+    std::optional<osg::Vec3f> Ragdoll::getActorPosition()
     {
         if (mLastTransforms.empty())
             return std::nullopt;

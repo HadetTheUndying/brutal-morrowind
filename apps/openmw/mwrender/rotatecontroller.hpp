@@ -5,6 +5,7 @@
 #include <osg/Quat>
 #include <osg/Vec3f>
 #include <osg/observer_ptr>
+#include <osg/MatrixTransform>
 
 #include <functional>
 
@@ -41,6 +42,12 @@ namespace MWRender
 
         void setRotationCarrier(const osg::MatrixTransform* carrier) { mRotationCarrier = carrier; }
 
+        // Optional additive-pose lifetime for bones whose animation may omit
+        // translation or the entire track. Restore before the next animation
+        // update, rather than feeding our previous output back into the rig.
+        void setTransientPose(bool enabled) { mTransientPose = enabled; }
+        void restoreTransientPose();
+
         /// Dynamic pivot in relativeTo space, evaluated during update traversal.
         void setPivotProvider(std::function<osg::Vec3f()> provider)
         {
@@ -70,7 +77,10 @@ namespace MWRender
         bool mUseRotationPivot = false;
         osg::observer_ptr<const osg::Node> mPivotTarget;
         float mPivotTargetBlend = 0.f;
-        const osg::MatrixTransform* mRotationCarrier = nullptr;
+        osg::observer_ptr<const osg::MatrixTransform> mRotationCarrier;
+        bool mTransientPose = false;
+        osg::observer_ptr<osg::MatrixTransform> mSourceNode;
+        osg::Matrix mSourceMatrix;
         std::function<osg::Vec3f()> mPivotProvider;
         std::function<osg::Vec3f()> mOffsetProvider;
         osg::Quat mRotate;

@@ -148,7 +148,8 @@ namespace MWPhysics
                 || config.softStops != mConfig.softStops || config.selfCollision != mConfig.selfCollision;
             const bool wake = !mConfigured || changed || config.neutralPose != mConfig.neutralPose
                 || config.limbResponse != mConfig.limbResponse || config.softStrength != mConfig.softStrength
-                || config.toneStrength != mConfig.toneStrength || config.impactStrength != mConfig.impactStrength;
+                || config.toneStrength != mConfig.toneStrength || config.impactStrength != mConfig.impactStrength
+                || config.waterEnabled != mConfig.waterEnabled || config.waterHeight != mConfig.waterHeight;
             mConfig = config;
             if (!changed)
             {
@@ -461,6 +462,11 @@ namespace MWPhysics
 
         void updateAction(btCollisionWorld* world, btScalar dt) override
         {
+            // A sleeping pose cannot separate a pending collision pair. External
+            // kicks/configuration wake it; explicit filter changes still flush below.
+            if (!mCollisionFiltersDirty
+                && std::none_of(mBodies.begin(), mBodies.end(), [](const auto* body) { return body->isActive(); }))
+                return;
             for (auto it = mFragmentCollisionPending.begin(); it != mFragmentCollisionPending.end();)
             {
                 const auto [a, b] = *it;
@@ -502,6 +508,10 @@ namespace MWPhysics
                     it = mPendingCollisionPairs.erase(it);
                 }
                 flushCollisionFilters(world);
+                // Resting bodies still process pending collision-filter work above,
+                // but an unchanged sleeping pose needs no repeated GJK/EPA audit.
+                if (std::none_of(mBodies.begin(), mBodies.end(), [](const auto* body) { return body->isActive(); }))
+                    return;
                 mCurrentSelfPenetration = 0;
                 for (auto [a, b] : mCollisionPairs)
                     mCurrentSelfPenetration = btMax(mCurrentSelfPenetration, -separation(mBodies[a], mBodies[b]));

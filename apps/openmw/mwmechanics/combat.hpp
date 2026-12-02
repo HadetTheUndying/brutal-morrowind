@@ -32,7 +32,8 @@ namespace MWMechanics
 
     bool canCompressLethalMagic(const MWWorld::Ptr& target);
     bool isHealthDamageMagicEffect(ESM::RefId effectId);
-    void attributeLethalMagicKill(const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker);
+    void attributeLethalMagicKill(
+        const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker, bool exactAttacker = false);
     BrutalLethalMagicResult compressLethalMagicDamage(const MWWorld::Ptr& target,
         float windowSeconds = sBrutalLethalMagicWindow, const MWWorld::Ptr& fallbackAttacker = MWWorld::Ptr());
     void startMagicLethalRagdoll(const MWWorld::Ptr& target, const osg::Vec3f& velocity, const osg::Vec3f& hitPoint);
