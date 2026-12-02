@@ -247,7 +247,7 @@ namespace MWRender
                     }
                 }
             }
-            const auto matrix = osg::computeLocalToWorld(s.path);
+            const auto matrix = SceneUtil::computeLocalToWorldUnmasked(s.path);
             for (auto& p : *vertices)
                 p = p * matrix;
             result->setVertexArray(vertices);
@@ -810,7 +810,10 @@ namespace MWRender
             mBloodDecals->records = std::move(*records);
             rebuildBloodDecals();
             if (mDecapitation)
+            {
                 transferBloodDecalsToHead(*mDecapitation);
+                mDecapitation->prepareDrawBuffers();
+            }
             if (mBisection)
             {
                 transferBloodDecalsToTorso(*mBisection);
@@ -1022,6 +1025,31 @@ namespace MWRender
                     group->removeChild(i);
             for (const auto& geometry : replacements[side])
                 group->addChild(geometry);
+        }
+        target.clearDecals();
+        if (!target.articulatedSources.empty() && mBloodDecals && Settings::game().mNpcBloodDecals)
+        {
+            std::vector<Surface> bodySurfaces;
+            for (int part = 0; part < ESM::PRT_Count; ++part)
+                if (part != ESM::PRT_Head && part != ESM::PRT_Hair && part != ESM::PRT_Neck
+                    && part != ESM::PRT_Weapon && part != ESM::PRT_Shield && mObjectParts[part])
+                {
+                    SurfacesVisitor visitor(bodySurfaces, part, mPartModels[part]);
+                    visitor.setNodeMaskOverride(~0u);
+                    visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
+                }
+            for (const auto& record : mBloodDecals->records)
+                for (const auto& surface : bodySurfaces)
+                    if (record.part == surface.part && record.ordinal == surface.ordinal && record.model == surface.model
+                        && record.fingerprint == surface.fingerprint && record.style < mBloodDecals->states.size()
+                        && mBloodDecals->states[record.style])
+                    {
+                        SceneUtil::SurfaceDecals::PatchData patch{ record.anchors, mBloodDecals->states[record.style], Mask_Effect };
+                        for (auto& anchor : patch.vertices)
+                            anchor.weights /= anchor.weights.x() + anchor.weights.y() + anchor.weights.z();
+                        target.addDecal(surface.drawable, patch);
+                        break;
+                    }
         }
     }
 

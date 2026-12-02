@@ -996,6 +996,7 @@ namespace MWRender
         clearNpcGuardPose();
         clearNpcTwoHandGuardPose();
         clearCutBloodFlow();
+        mDecapitation.reset();
         mBisection.reset();
         mLimbSevering.reset();
         clearRagdollGarmentCoverage();
@@ -2815,24 +2816,87 @@ namespace MWRender
         }
         if (mDecapitation && !rebuildSeveredHead())
         {
-            // Keep the previous closed fragment rather than expose a rebuilt intact head.
-            for (auto type : {ESM::PRT_Head, ESM::PRT_Hair, ESM::PRT_Neck})
-                if (mObjectParts[type])
+            // Keep the previous closed fragment rather than expose a rebuilt intact head
+            // or a newly uncovered body-part mesh stretching to the detached head.
+            const auto& nodes = getNodeMap();
+            const auto neck = getBoneWorldMatrix("Bip01 Neck"), actualHead = getBoneWorldMatrix("Bip01 Head");
+            const osg::Matrixf head = neck ? mDecapitation->headInNeck * *neck : osg::Matrixf();
+            const osg::Matrixf correction = actualHead && neck ? osg::Matrixf::inverse(*actualHead) * head : osg::Matrixf();
+            const osg::Matrixf neckInv = neck ? osg::Matrixf::inverse(*neck) : osg::Matrixf();
+            for (int part = 0; part < ESM::PRT_Count; ++part)
+            {
+                if (!mObjectParts[part])
+                    continue;
+                auto node = mObjectParts[part]->getNode();
+                if (part == ESM::PRT_Head || part == ESM::PRT_Hair || part == ESM::PRT_Neck || mDecapitationReplacedParts[part])
                 {
-                    auto node=mObjectParts[type]->getNode();
-                    const bool recorded=std::any_of(mDecapitation->originals.begin(),mDecapitation->originals.end(),
-                        [&](const auto& entry){return entry.first==node;});
-                    if(!recorded)mDecapitation->originals.emplace_back(node,node->getNodeMask());
+                    const bool recorded = std::any_of(mDecapitation->originals.begin(), mDecapitation->originals.end(),
+                        [&](const auto& entry) { return entry.first == node; });
+                    if (!recorded) mDecapitation->originals.emplace_back(node, node->getNodeMask());
                     node->setNodeMask(0);
                 }
+                else if (neck && actualHead)
+                {
+                    DecapitationGeometry::RetainedRigVisitor rigs;
+                    rigs.setNodeMaskOverride(~0u);
+                    rigs.snapshot(node);
+                    for (const auto& [rig, path] : rigs.rigs)
+                    {
+                        SceneUtil::RigGeometry::BonePoseOverrides overrides;
+                        for (const auto& name : rig->getInfluencingBoneNames())
+                        {
+                            auto bone = nodes.find(name);
+                            if (bone == nodes.end()) continue;
+                            auto paths = bone->second->getParentalNodePaths();
+                            if (paths.empty()) continue;
+                            const bool followsHead = std::any_of(paths.front().begin(), paths.front().end(),
+                                [](const osg::Node* n) { return Misc::StringUtils::ciEqual(n->getName(), "Bip01 Head"); });
+                            if (!followsHead || rig->getVerticesInfluencedBy(name).empty()) continue;
+                            if (auto world = getBoneWorldMatrix(name))
+                                overrides.emplace(name, SceneUtil::RigGeometry::BonePoseOverride{ "Bip01 Neck", (*world * correction) * neckInv, nullptr });
+                        }
+                        if (!overrides.empty())
+                        {
+                            rig->setBonePoseOverrides( overrides );
+                            mDecapitation->retainedRigs.push_back({ rig, std::move(overrides) });
+                        }
+                    }
+                }
+            }
             Log(Debug::Warning) << "Decapitation equipment rebuild rejected unsupported geometry";
         }
         if (mBisection && !rebuildSeveredTorso())
         {
             // Keep the last complete pair if a newly equipped custom mesh cannot
             // produce a closed cut. Never expose an intact bridge between halves.
-            for (auto part : { ESM::PRT_Cuirass, ESM::PRT_Groin, ESM::PRT_Skirt })
-                if (mObjectParts[part])
+            const auto& nodes = getNodeMap();
+            for (int part = 0; part < ESM::PRT_Count; ++part)
+            {
+                if (!mObjectParts[part] || part == ESM::PRT_Weapon || part == ESM::PRT_Shield)
+                    continue;
+                bool hide = part == ESM::PRT_Cuirass || part == ESM::PRT_Groin || part == ESM::PRT_Skirt;
+                if (!hide)
+                {
+                    DecapitationGeometry::RetainedRigVisitor rigs;
+                    rigs.setNodeMaskOverride(~0u);
+                    rigs.snapshot(mObjectParts[part]->getNode());
+                    for (const auto& [rig, path] : rigs.rigs)
+                    {
+                        unsigned branches = 0;
+                        for (const auto& name : rig->getInfluencingBoneNames())
+                            if (!rig->getVerticesInfluencedBy(name).empty())
+                            {
+                                auto found = nodes.find(name);
+                                if (found == nodes.end() || found->second->getParentalNodePaths().empty()) continue;
+                                const bool upper = std::any_of(found->second->getParentalNodePaths().front().begin(),
+                                    found->second->getParentalNodePaths().front().end(),
+                                    [](const osg::Node* n) { return Misc::StringUtils::ciEqual(n->getName(), "Bip01 Spine1"); });
+                                branches |= upper ? 2u : 1u;
+                            }
+                        if (branches == 3u) hide = true;
+                    }
+                }
+                if (hide)
                 {
                     auto node = mObjectParts[part]->getNode();
                     const bool recorded = std::any_of(mBisection->originals.begin(), mBisection->originals.end(),
@@ -2840,12 +2904,30 @@ namespace MWRender
                     if (!recorded) mBisection->originals.emplace_back(node, node->getNodeMask());
                     node->setNodeMask(0);
                 }
+            }
             Log(Debug::Warning) << "Bisection equipment rebuild rejected unsupported geometry";
         }
         if (mLimbSevering && !rebuildSeveredLimbs(mLimbSevering->mask))
         {
+            const auto& nodes = getNodeMap();
+            const auto touchesSeveredChild = [&](osg::Node* root) {
+                DecapitationGeometry::RetainedRigVisitor rigs;
+                rigs.setNodeMaskOverride(~0u);
+                rigs.snapshot(root);
+                for (const auto& [rig, path] : rigs.rigs)
+                    for (const auto& name : rig->getInfluencingBoneNames())
+                        if (!rig->getVerticesInfluencedBy(name).empty())
+                            if (auto found = nodes.find(name); found != nodes.end() && !found->second->getParentalNodePaths().empty())
+                                for (const auto& cut : mLimbSevering->cuts)
+                                    if (std::any_of(found->second->getParentalNodePaths().front().begin(),
+                                            found->second->getParentalNodePaths().front().end(),
+                                            [&](const osg::Node* n) { return Misc::StringUtils::ciEqual(n->getName(), cut.child); }))
+                                        return true;
+                return false;
+            };
             for (int part = 0; part < ESM::PRT_Count; ++part)
-                if (mLimbReplacedParts[part] && mObjectParts[part])
+                if (mObjectParts[part] && part != ESM::PRT_Weapon && part != ESM::PRT_Shield
+                    && (mLimbReplacedParts[part] || touchesSeveredChild(mObjectParts[part]->getNode())))
                 {
                     auto node = mObjectParts[part]->getNode();
                     const bool recorded = std::any_of(mLimbSevering->originals.begin(), mLimbSevering->originals.end(),
@@ -3708,7 +3790,12 @@ namespace MWRender
 
     bool NpcAnimation::setHeadSevered(bool severed)
     {
-        if (!severed) { mDecapitation.reset(); return true; }
+        if (!severed)
+        {
+            mDecapitation.reset();
+            mDecapitationReplacedParts.fill(false);
+            return true;
+        }
         if (mBisection || mLimbSevering) return false;
         if (mDecapitation) return true;
         int previous=mDecapitationFailure;
@@ -3764,7 +3851,7 @@ namespace MWRender
             if (found == liveNodes->end() || !found->second.lock(node)) return {};
             const auto paths = node->getParentalNodePaths();
             if (paths.empty()) return {};
-            return osg::computeLocalToWorld(paths.front());
+            return SceneUtil::computeLocalToWorldUnmasked(paths.front());
         };
         const auto descendant = [&](std::string_view name, std::string_view ancestor) {
             const auto found = nodes.find(std::string(name));
@@ -3802,8 +3889,11 @@ namespace MWRender
         };
         const LimbSeveringGeometry::BoneTargets distalTargets = [&](std::string_view name) {
             unsigned targets = 0;
-            for (const auto& cut : cuts)
-                if (!Misc::StringUtils::ciEqual(name, cut.child) && descendant(name, cut.child)) targets |= cut.bit;
+            for (std::size_t i = 0; i < cuts.size(); ++i)
+                if (descendant(name, nextBones[i])
+                    || (cuts[i].bit == 1u && Misc::StringUtils::ciEqual(name, "Left Ankle"))
+                    || (cuts[i].bit == 2u && Misc::StringUtils::ciEqual(name, "Right Ankle")))
+                    targets |= cuts[i].bit;
             return targets;
         };
         // Reconstruct each original joint while rebuilding equipment on an already
@@ -3830,9 +3920,12 @@ namespace MWRender
             cut.normal = posedBones(nextBones[i])->getTrans() - cut.childWorld.getTrans();
             cut.length = cut.normal.normalize();
             if (cut.length < .1f) return false;
-            // The cut lies just inside the calf/upper arm. This includes modular
-            // skin and armor whose proximal end is exactly on the joint seam.
-            cut.distance = std::clamp(cut.length * .075f, .75f, 2.5f);
+            // Place leg cuts just below the knee joint and arm cuts near mid-bicep
+            // below the oblique shoulder/armpit seam so torso armholes stay intact
+            // and the upper arm forms a closed cylindrical cross-section.
+            cut.distance = (cut.bit & 12u)
+                ? std::clamp(cut.length * .48f, 3.f, 16.f)
+                : std::clamp(cut.length * .075f, .75f, 2.5f);
             if (mLimbSevering)
                 for (const auto& previous : mLimbSevering->cuts)
                     if (previous.bit == cut.bit) cut.distance = previous.distance;
@@ -4035,7 +4128,7 @@ namespace MWRender
             if (found == liveNodes->end() || !found->second.lock(node)) return {};
             const auto paths = node->getParentalNodePaths();
             if (paths.empty()) return {};
-            return osg::computeLocalToWorld(paths.front());
+            return SceneUtil::computeLocalToWorldUnmasked(paths.front());
         };
         const BisectionGeometry::BoneSide boneSide = [&](std::string_view name) {
             const auto found = nodes.find(std::string(name));
@@ -4078,6 +4171,7 @@ namespace MWRender
                     && mObjectParts[part])
                 {
                     DecapitationGeometry::RetainedRigVisitor retained;
+                    retained.setNodeMaskOverride(~0u);
                     retained.snapshot(mObjectParts[part]->getNode());
                     for (const auto& [rig, path] : retained.rigs)
                     {
@@ -4335,6 +4429,26 @@ namespace MWRender
         try
         {
             mDecapitationFailure=2;
+            using WeakBoneMap = std::unordered_map<std::string, osg::observer_ptr<osg::MatrixTransform>,
+                Misc::StringUtils::CiHash, Misc::StringUtils::CiEqual>;
+            auto liveNodes = std::make_shared<WeakBoneMap>();
+            for (const auto& [name, node] : nodes) liveNodes->emplace(name, node.get());
+            const DecapitationGeometry::BoneWorld liveBoneWorld = [liveNodes](std::string_view name) -> std::optional<osg::Matrixf> {
+                const auto found = liveNodes->find(std::string(name));
+                osg::ref_ptr<osg::MatrixTransform> node;
+                if (found == liveNodes->end() || !found->second.lock(node)) return {};
+                const auto paths = node->getParentalNodePaths();
+                if (paths.empty()) return {};
+                return SceneUtil::computeLocalToWorldUnmasked(paths.front());
+            };
+            const auto followsBone = [&](std::string_view name, std::string_view ancestor) {
+                const auto found = nodes.find(std::string(name));
+                if (found == nodes.end()) return false;
+                const auto paths = found->second->getParentalNodePaths();
+                return !paths.empty() && std::any_of(paths.front().begin(), paths.front().end(),
+                    [&](const osg::Node* n) { return Misc::StringUtils::ciEqual(n->getName(), ancestor); });
+            };
+            std::array<bool, ESM::PRT_Count> replaced{};
             std::vector<DecapitationGeometry::Snapshot> snapshots;
             std::vector<ESM::PartReferenceType> snapshotParts;
             for(auto type:{ESM::PRT_Head,ESM::PRT_Hair,ESM::PRT_Neck})
@@ -4347,6 +4461,7 @@ namespace MWRender
                     visitor.snapshot(mObjectParts[type]->getNode());
                     if(visitor.failed)return false;
                     snapshotParts.resize(snapshots.size(),type);
+                    replaced[type] = true;
                 }
             if(snapshots.empty())return false;
             mDecapitationFailure=11;
@@ -4357,164 +4472,316 @@ namespace MWRender
             const float neckLength=cutAxis.normalize();
             if(neckLength<.1f){mDecapitationFailure=3;return false;}
             const osg::Matrixf neckInverse=osg::Matrixf::inverse(*neck);
-            DecapitationGeometry::RetainedRigVisitor retained;
-            std::vector<osg::Vec3f> retainedPoints;
-            const bool auditRejection = !prewarmOnly && decapitationAuditEnabled();
-            std::vector<osg::ref_ptr<osg::Geometry>> retainedAuditSurfaces;
-            for(int part=0;part<ESM::PRT_Count;++part)
-                if(part!=ESM::PRT_Head && part!=ESM::PRT_Hair && part!=ESM::PRT_Neck && mObjectParts[part])
-                    retained.snapshot(mObjectParts[part]->getNode());
-            for(const auto& [rig,path]:retained.rigs)
+
+            float neckMinimum=std::numeric_limits<float>::max();
+            float neckMaximum=std::numeric_limits<float>::lowest();
+            float headMinimum=std::numeric_limits<float>::max();
+            std::vector<osg::Vec3f> neckPoints,headPoints;
+            for(std::size_t i=0;i<snapshots.size();++i)
             {
-                SceneUtil::RigGeometry::BonePoseOverrides overrides;
-                std::set<unsigned short> affected;
-                for(const auto& name:rig->getInfluencingBoneNames())
+                const auto& snapshot=snapshots[i];
+                if(snapshot.hair || snapshot.helmet)continue;
+                if(snapshotParts[i]!=ESM::PRT_Head && snapshotParts[i]!=ESM::PRT_Neck)continue;
+                const auto* vertices=dynamic_cast<const osg::Vec3Array*>(snapshot.geometry->getVertexArray());
+                if(!vertices)continue;
+                for(const auto& vertex:*vertices)
                 {
-                    auto bone=nodes.find(name);if(bone==nodes.end())continue;
-                    auto paths=bone->second->getParentalNodePaths();if(paths.empty())continue;
-                    const bool followsHead=std::any_of(paths.front().begin(),paths.front().end(),[](const osg::Node* node){
-                        return Misc::StringUtils::ciEqual(node->getName(),"Bip01 Head");});
-                    if(!followsHead)continue;
-                    const auto vertices=rig->getVerticesInfluencedBy(name);
-                    if(vertices.empty())continue;
-                    auto world=boneWorld(name);if(!world)
-                    {mDecapitationFailure=13;if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained bone unavailable: "<<name;return false;}
-                    overrides.emplace(name,SceneUtil::RigGeometry::BonePoseOverride{"Bip01 Neck",*world*neckInverse,nullptr});
-                    affected.insert(vertices.begin(),vertices.end());
+                    const float distance=(vertex-neck->getTrans())*cutAxis;
+                    if(snapshotParts[i]==ESM::PRT_Neck)
+                    {
+                        neckPoints.push_back(vertex);
+                        neckMinimum=std::min(neckMinimum,distance);
+                        neckMaximum=std::max(neckMaximum,distance);
+                    }
+                    else
+                    {
+                        headPoints.push_back(vertex);
+                        headMinimum=std::min(headMinimum,distance);
+                    }
                 }
-                if(overrides.empty())continue;
-                const auto snapshot=rig->snapshotWorldGeometry(path,boneWorld);
-                if(!snapshot)
-                {mDecapitationFailure=13;if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained rig snapshot unavailable";return false;}
-                const auto* vertices=static_cast<const osg::Vec3Array*>(snapshot->getVertexArray());
-                if (auditRejection)
-                    retainedAuditSurfaces.push_back(snapshot);
-                for(auto index:affected)
-                {
-                    if(index>=vertices->size())
-                    {mDecapitationFailure=13;if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained vertex out of range: "<<index<<"/"<<vertices->size();return false;}
-                    prepared->retainedVertexMaximum=std::max(prepared->retainedVertexMaximum,
-                        ((*vertices)[index]-neck->getTrans())*cutAxis);
-                    retainedPoints.push_back((*vertices)[index]);
-                }
-                prepared->retainedVertices+=affected.size();
-                prepared->retainedRigs.push_back({rig,std::move(overrides)});
             }
-            // Keep the plane above retained body skin. The usual bone-distance limit is
-            // conservative, but a bent loaded death pose can place valid neck skin past it.
-            // In that case require the actual Neck surface to cross the plane, with all
-            // non-helmet Head geometry strictly above it; never move the cut into the chin.
-            float cutDistance=std::max(neckLength*.5f,prepared->retainedVertexMaximum+.15f);
-            if(cutDistance>neckLength*.9f)
+
+            struct RigCandidate
             {
-                float neckMinimum=std::numeric_limits<float>::max();
-                float neckMaximum=std::numeric_limits<float>::lowest();
-                float headMinimum=std::numeric_limits<float>::max();
-                std::vector<osg::Vec3f> neckPoints,headPoints;
-                std::vector<std::array<osg::Vec3f,3>> neckTriangles;
-                AnatomicalCutSearchDiagnostics searchDiagnostics;
-                for(std::size_t i=0;i<snapshots.size();++i)
+                osg::ref_ptr<SceneUtil::RigGeometry> rig;
+                osg::ref_ptr<osg::Geometry> snapshot;
+                SceneUtil::RigGeometry::BonePoseOverrides overrides;
+                std::map<std::string, osg::Matrixf, Misc::StringUtils::CiComp> neckOverrideMap;
+                std::set<unsigned short> affected;
+                std::set<unsigned short> neckOrHead;
+                float maxHeadDist = std::numeric_limits<float>::lowest();
+            };
+            std::array<std::vector<RigCandidate>, ESM::PRT_Count> partCandidates;
+            bool hasSeamlessNeckCandidate = false;
+            for(int part=0;part<ESM::PRT_Count;++part)
+            {
+                if(part==ESM::PRT_Head || part==ESM::PRT_Hair || part==ESM::PRT_Neck
+                    || part==ESM::PRT_Weapon || part==ESM::PRT_Shield || !mObjectParts[part])
+                    continue;
+                DecapitationGeometry::RetainedRigVisitor partRigs;
+                partRigs.setNodeMaskOverride(~0u);
+                partRigs.snapshot(mObjectParts[part]->getNode());
+                for(const auto& [rig,path]:partRigs.rigs)
                 {
-                    const auto& snapshot=snapshots[i];
-                    if(snapshot.hair || snapshot.helmet)continue;
-                    if(snapshotParts[i]!=ESM::PRT_Head && snapshotParts[i]!=ESM::PRT_Neck)continue;
-                    const auto* vertices=dynamic_cast<const osg::Vec3Array*>(snapshot.geometry->getVertexArray());
-                    if(!vertices)continue;
-                    for(const auto& vertex:*vertices)
+                    RigCandidate cand;
+                    cand.rig = rig;
+                    for(const auto& name:rig->getInfluencingBoneNames())
                     {
-                        const float distance=(vertex-neck->getTrans())*cutAxis;
-                        if(snapshotParts[i]==ESM::PRT_Neck)
+                        const bool isHead = followsBone(name, "Bip01 Head");
+                        const bool isNeck = isHead || followsBone(name, "Bip01 Neck");
+                        if (!isNeck) continue;
+                        const auto vertices = rig->getVerticesInfluencedBy(name);
+                        if (vertices.empty()) continue;
+                        cand.neckOrHead.insert(vertices.begin(), vertices.end());
+                        if (!isHead) continue;
+                        auto world = boneWorld(name);
+                        if (!world)
                         {
-                            neckPoints.push_back(vertex);
-                            neckMinimum=std::min(neckMinimum,distance);
-                            neckMaximum=std::max(neckMaximum,distance);
+                            mDecapitationFailure=13;
+                            if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained bone unavailable: "<<name;
+                            return false;
                         }
-                        else
+                        const osg::Matrixf rel = *world * neckInverse;
+                        cand.overrides.emplace(name, SceneUtil::RigGeometry::BonePoseOverride{"Bip01 Neck", rel, nullptr});
+                        cand.neckOverrideMap.emplace(name, rel);
+                        cand.affected.insert(vertices.begin(), vertices.end());
+                    }
+                    if(cand.overrides.empty())continue;
+                    cand.snapshot = rig->snapshotWorldGeometry(path, boneWorld);
+                    if(!cand.snapshot)
+                    {
+                        mDecapitationFailure=13;
+                        if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained rig snapshot unavailable";
+                        return false;
+                    }
+                    const auto* vertices = static_cast<const osg::Vec3Array*>(cand.snapshot->getVertexArray());
+                    for(auto index : cand.affected)
+                    {
+                        if(index >= vertices->size())
                         {
-                            headPoints.push_back(vertex);
-                            headMinimum=std::min(headMinimum,distance);
+                            mDecapitationFailure=13;
+                            if(!prewarmOnly && previousFailure!=13)Log(Debug::Warning)<<"Decapitation retained vertex out of range: "<<index<<"/"<<vertices->size();
+                            return false;
                         }
+                        cand.maxHeadDist = std::max(cand.maxHeadDist, ((*vertices)[index] - neck->getTrans()) * cutAxis);
+                    }
+                    if (cand.maxHeadDist > headMinimum - .25f)
+                        hasSeamlessNeckCandidate = true;
+                    partCandidates[part].push_back(std::move(cand));
+                }
+            }
+
+            const std::size_t baseSnapshotsCount = snapshots.size();
+            const float baseNeckMinimum = neckMinimum, baseNeckMaximum = neckMaximum, baseHeadMinimum = headMinimum;
+            const osg::Vec3f baseCutAxis = cutAxis;
+            const auto baseNeckPoints = neckPoints;
+            const bool auditRejection = !prewarmOnly && decapitationAuditEnabled();
+
+            std::vector<osg::Vec3f> retainedPoints;
+            std::vector<osg::ref_ptr<osg::Geometry>> retainedAuditSurfaces;
+            std::vector<std::array<osg::Vec3f,3>> neckTriangles;
+            AnatomicalCutSearchDiagnostics searchDiagnostics;
+            float cutDistance = 0.f;
+            bool insideNeck = false;
+
+            const auto tryResolvePlane = [&](bool allowSplitSeamless) -> bool {
+                snapshots.resize(baseSnapshotsCount);
+                snapshotParts.resize(baseSnapshotsCount);
+                for (int part = 0; part < ESM::PRT_Count; ++part)
+                    if (part != ESM::PRT_Head && part != ESM::PRT_Hair && part != ESM::PRT_Neck)
+                        replaced[part] = false;
+                neckMinimum = baseNeckMinimum;
+                neckMaximum = baseNeckMaximum;
+                headMinimum = baseHeadMinimum;
+                cutAxis = baseCutAxis;
+                neckPoints = baseNeckPoints;
+                retainedPoints.clear();
+                retainedAuditSurfaces.clear();
+                prepared->retainedRigs.clear();
+                prepared->retainedVertexMaximum = -1000000.f;
+                prepared->retainedVertices = 0;
+                prepared->posedCutPlane = false;
+
+                for (int part = 0; part < ESM::PRT_Count; ++part)
+                {
+                    const auto& candidates = partCandidates[part];
+                    if (candidates.empty())
+                        continue;
+                    const bool splitPart = allowSplitSeamless && std::any_of(candidates.begin(), candidates.end(),
+                        [&](const RigCandidate& c) { return c.maxHeadDist > baseHeadMinimum - .25f; });
+                    if (!splitPart)
+                    {
+                        for (const auto& cand : candidates)
+                        {
+                            const auto* vertices = static_cast<const osg::Vec3Array*>(cand.snapshot->getVertexArray());
+                            if (auditRejection)
+                                retainedAuditSurfaces.push_back(cand.snapshot);
+                            for (auto index : cand.affected)
+                            {
+                                prepared->retainedVertexMaximum = std::max(prepared->retainedVertexMaximum,
+                                    ((*vertices)[index] - neck->getTrans()) * cutAxis);
+                                retainedPoints.push_back((*vertices)[index]);
+                            }
+                            prepared->retainedVertices += cand.affected.size();
+                            prepared->retainedRigs.push_back({ cand.rig, cand.overrides });
+                        }
+                        continue;
+                    }
+                    // Seamless chest-to-head skin (such as Better Bodies Tri Chest) wraps all around
+                    // the neck into the head so no unclipped plane exists: slice its neck cylinder
+                    // across the decapitation plane while keeping torso and arms live-articulated.
+                    const std::size_t firstSnap = snapshots.size();
+                    DecapitationGeometry::SnapshotVisitor partVisitor(snapshots, boneWorld, correction, false, false);
+                    partVisitor.snapshot(mObjectParts[part]->getNode());
+                    if (partVisitor.failed || snapshots.size() == firstSnap)
+                        return false;
+                    snapshotParts.resize(snapshots.size(), static_cast<ESM::PartReferenceType>(part));
+                    for (std::size_t si = firstSnap; si < snapshots.size(); ++si)
+                    {
+                        auto& snap = snapshots[si];
+                        auto* rig = dynamic_cast<SceneUtil::RigGeometry*>(snap.sourceDrawable.get());
+                        if (!rig)
+                            return false;
+                        const auto* vertices = static_cast<const osg::Vec3Array*>(snap.geometry->getVertexArray());
+                        snap.bodySkin = true;
+                        snap.liveBones = liveBoneWorld;
+                        snap.neckVertices.assign(vertices->size(), false);
+                        auto match = std::find_if(candidates.begin(), candidates.end(),
+                            [&](const RigCandidate& c) { return c.rig.get() == rig; });
+                        if (match != candidates.end())
+                        {
+                            snap.neckBoneOverrides = match->neckOverrideMap;
+                            for (auto idx : match->neckOrHead)
+                                if (idx < snap.neckVertices.size())
+                                    snap.neckVertices[idx] = true;
+                            osg::TriangleIndexFunctor<DecapitationGeometry::TriangleList> tris;
+                            snap.geometry->accept(tris);
+                            for (const auto& tri : tris.triangles)
+                                if (tri[0] < vertices->size() && tri[1] < vertices->size() && tri[2] < vertices->size()
+                                    && (match->affected.count(tri[0]) || match->affected.count(tri[1]) || match->affected.count(tri[2])))
+                                {
+                                    snap.neckVertices[tri[0]] = true;
+                                    snap.neckVertices[tri[1]] = true;
+                                    snap.neckVertices[tri[2]] = true;
+                                }
+                            for (std::size_t vi = 0; vi < vertices->size(); ++vi)
+                                if (snap.neckVertices[vi] && !match->affected.count(static_cast<unsigned short>(vi)))
+                                {
+                                    prepared->retainedVertexMaximum = std::max(prepared->retainedVertexMaximum,
+                                        ((*vertices)[vi] - neck->getTrans()) * cutAxis);
+                                    retainedPoints.push_back((*vertices)[vi]);
+                                    ++prepared->retainedVertices;
+                                }
+                            if (neckPoints.empty())
+                                for (std::size_t vi = 0; vi < vertices->size(); ++vi)
+                                    if (snap.neckVertices[vi])
+                                    {
+                                        const float d = ((*vertices)[vi] - neck->getTrans()) * cutAxis;
+                                        neckPoints.push_back((*vertices)[vi]);
+                                        neckMinimum = std::min(neckMinimum, d);
+                                        neckMaximum = std::max(neckMaximum, d);
+                                    }
+                        }
+                    }
+                    replaced[part] = true;
+                }
+
+                const float ceiling = std::min({ neckMaximum, headMinimum, neckLength });
+                cutDistance = std::max(neckLength * .5f, prepared->retainedVertexMaximum + .15f);
+                if (cutDistance >= ceiling - .05f)
+                {
+                    const float low = std::max(neckMinimum + .05f, prepared->retainedVertexMaximum + .15f);
+                    if (low < ceiling - .05f)
+                        cutDistance = .5f * (low + ceiling - .05f);
+                }
+                neckTriangles.clear();
+                for (std::size_t i = 0; i < snapshots.size(); ++i)
+                {
+                    const auto& snapshot = snapshots[i];
+                    if (snapshot.hair || snapshot.helmet) continue;
+                    if (snapshotParts[i] != ESM::PRT_Neck && !(neckTriangles.empty() && snapshot.bodySkin)) continue;
+                    const auto* vertices = dynamic_cast<const osg::Vec3Array*>(snapshot.geometry->getVertexArray());
+                    if (!vertices) continue;
+                    osg::TriangleIndexFunctor<DecapitationGeometry::TriangleList> triangles;
+                    snapshot.geometry->accept(triangles);
+                    for (const auto& triangle : triangles.triangles)
+                    {
+                        if (triangle[0] >= vertices->size() || triangle[1] >= vertices->size()
+                            || triangle[2] >= vertices->size()) return false;
+                        if (snapshot.bodySkin && !snapshot.neckVertices[triangle[0]]
+                            && !snapshot.neckVertices[triangle[1]] && !snapshot.neckVertices[triangle[2]])
+                            continue;
+                        neckTriangles.push_back({ (*vertices)[triangle[0]], (*vertices)[triangle[1]], (*vertices)[triangle[2]] });
                     }
                 }
-                // A helmet may replace the flesh Head part entirely. Its complete mesh
-                // stays with the head; the Head bone origin remains the upper limit.
-                const float ceiling=std::min({neckMaximum,headMinimum,neckLength});
-                bool insideNeck=cutDistance>neckMinimum+.05f && cutDistance<ceiling-.05f;
-                if(!insideNeck)
+                insideNeck = cutDistance > neckMinimum + .05f && cutDistance < ceiling - .05f
+                    && hasClosedCutContour(neckTriangles, neck->getTrans() + cutAxis * cutDistance, cutAxis);
+                if (!insideNeck)
                 {
-                    // Head flesh was required to lie wholly above every candidate
-                    // plane; hair and helmets remain whole. Only Neck triangles can
-                    // contribute a cut contour. Cache them once for bounded graph
-                    // validation instead of repeatedly building complete geometry.
-                    for(std::size_t i=0;i<snapshots.size();++i)
-                    {
-                        const auto& snapshot=snapshots[i];
-                        if(snapshotParts[i]!=ESM::PRT_Neck || snapshot.hair || snapshot.helmet)continue;
-                        const auto* vertices=dynamic_cast<const osg::Vec3Array*>(snapshot.geometry->getVertexArray());
-                        if(!vertices)continue;
-                        osg::TriangleIndexFunctor<DecapitationGeometry::TriangleList> triangles;
-                        snapshot.geometry->accept(triangles);
-                        for(const auto& triangle:triangles.triangles)
-                        {
-                            if(triangle[0]>=vertices->size() || triangle[1]>=vertices->size()
-                                || triangle[2]>=vertices->size())return false;
-                            neckTriangles.push_back({(*vertices)[triangle[0]],(*vertices)[triangle[1]],(*vertices)[triangle[2]]});
-                        }
-                    }
+                    searchDiagnostics = {};
                     AnatomicalCutPlane posed;
-                    if(selectAnatomicalCutPlane(neck->getTrans(),head.getTrans(),
-                        osg::Matrixf::transform3x3(osg::Vec3f(1,0,0),head),
-                        osg::Matrixf::transform3x3(osg::Vec3f(1,0,0),*neck),
-                        osg::Matrixf::transform3x3(osg::Vec3f(0,1,0),head),
-                        retainedPoints,neckPoints,headPoints,posed,
-                        [&](const osg::Vec3f& normal,float distance){
-                            return hasClosedCutContour(neckTriangles,neck->getTrans()+normal*distance,normal);
+                    if (selectAnatomicalCutPlane(neck->getTrans(), head.getTrans(),
+                        osg::Matrixf::transform3x3(osg::Vec3f(1, 0, 0), head),
+                        osg::Matrixf::transform3x3(osg::Vec3f(1, 0, 0), *neck),
+                        osg::Matrixf::transform3x3(osg::Vec3f(0, 1, 0), head),
+                        retainedPoints, neckPoints, headPoints, posed,
+                        [&](const osg::Vec3f& normal, float distance) {
+                            return hasClosedCutContour(neckTriangles, neck->getTrans() + normal * distance, normal);
                         }, &searchDiagnostics))
                     {
-                        cutAxis=posed.normal;
-                        cutDistance=posed.distance;
-                        prepared->retainedVertexMaximum=posed.retainedMaximum;
-                        prepared->posedCutPlane=true;
-                        neckMinimum=posed.neckMinimum;
-                        neckMaximum=posed.neckMaximum;
-                        headMinimum=posed.headMinimum;
-                        insideNeck=true;
-                        if(!prewarmOnly)
-                            Log(Debug::Info)<<"Decapitation posed plane accepted: clearance="<<posed.clearance
-                                <<" normal="<<cutAxis.x()<<","<<cutAxis.y()<<","<<cutAxis.z();
+                        cutAxis = posed.normal;
+                        cutDistance = posed.distance;
+                        prepared->retainedVertexMaximum = posed.retainedMaximum;
+                        prepared->posedCutPlane = true;
+                        neckMinimum = posed.neckMinimum;
+                        neckMaximum = posed.neckMaximum;
+                        headMinimum = posed.headMinimum;
+                        insideNeck = true;
+                        if (!prewarmOnly)
+                            Log(Debug::Info) << "Decapitation posed plane accepted: clearance=" << posed.clearance
+                                << " normal=" << cutAxis.x() << "," << cutAxis.y() << "," << cutAxis.z();
                     }
                 }
-                if(!prewarmOnly && (previousFailure!=13 || insideNeck))
-                    Log(insideNeck?Debug::Info:Debug::Warning)<<"Decapitation anatomical plane "
-                        <<(insideNeck?"accepted":"rejected")<<": neckLength="<<neckLength
-                        <<" retainedMaximum="<<prepared->retainedVertexMaximum<<" cutDistance="<<cutDistance
-                        <<" neckRange="<<neckMinimum<<","<<neckMaximum<<" headMinimum="<<headMinimum;
-                if(!insideNeck)
-                {
-                    mDecapitationFailure=13;
-                    if (!prewarmOnly && previousFailure != 13)
-                        Log(Debug::Warning) << "Decapitation plane search rejected: candidates="
-                            << searchDiagnostics.normalCandidates << " axisRejected=" << searchDiagnostics.axisRejected
-                            << " intervalRejected=" << searchDiagnostics.intervalRejected
-                            << " contourTests=" << searchDiagnostics.contourTests
-                            << " contourRejected=" << searchDiagnostics.contourRejected
-                            << " bestClearance=" << searchDiagnostics.bestClearance
-                            << " fallbackNormals=" << searchDiagnostics.fallbackNormalCandidates
-                            << " fallbackContourTests=" << searchDiagnostics.fallbackContourTests
-                            << " fallbackSlabTests=" << searchDiagnostics.fallbackSlabTests
-                            << " budgetExhausted=" << searchDiagnostics.fallbackBudgetExhausted
-                            << " invalidInput=" << searchDiagnostics.invalidInput;
-                    if (auditRejection)
-                        dumpRejectedDecapitation(*neck, head, retainedPoints, neckPoints, headPoints, neckTriangles,
-                            snapshots, snapshotParts, retainedAuditSurfaces, searchDiagnostics);
-                    if(!prewarmOnly && previousFailure!=13)
-                        Log(Debug::Warning)<<"Decapitation retained-skin plane rejected: neckLength="<<neckLength
-                            <<" retainedMaximum="<<prepared->retainedVertexMaximum<<" cutDistance="<<cutDistance
-                            <<" retainedRigs="<<prepared->retainedRigs.size()<<" retainedVertices="<<prepared->retainedVertices
-                            <<" neck="<<neck->getTrans().x()<<","<<neck->getTrans().y()<<","<<neck->getTrans().z()
-                            <<" head="<<head.getTrans().x()<<","<<head.getTrans().y()<<","<<head.getTrans().z();
+                return true;
+            };
+
+            if (!tryResolvePlane(false))
+                return false;
+            if (!insideNeck && hasSeamlessNeckCandidate)
+            {
+                if (!tryResolvePlane(true))
                     return false;
+            }
+            if (!insideNeck)
+            {
+                mDecapitationFailure = 13;
+                if (!prewarmOnly && previousFailure != 13)
+                {
+                    Log(Debug::Warning) << "Decapitation anatomical plane rejected: neckLength=" << neckLength
+                        << " retainedMaximum=" << prepared->retainedVertexMaximum << " cutDistance=" << cutDistance
+                        << " neckRange=" << neckMinimum << "," << neckMaximum << " headMinimum=" << headMinimum;
+                    Log(Debug::Warning) << "Decapitation plane search rejected: candidates="
+                        << searchDiagnostics.normalCandidates << " axisRejected=" << searchDiagnostics.axisRejected
+                        << " intervalRejected=" << searchDiagnostics.intervalRejected
+                        << " contourTests=" << searchDiagnostics.contourTests
+                        << " contourRejected=" << searchDiagnostics.contourRejected
+                        << " bestClearance=" << searchDiagnostics.bestClearance
+                        << " fallbackNormals=" << searchDiagnostics.fallbackNormalCandidates
+                        << " fallbackContourTests=" << searchDiagnostics.fallbackContourTests
+                        << " fallbackSlabTests=" << searchDiagnostics.fallbackSlabTests
+                        << " budgetExhausted=" << searchDiagnostics.fallbackBudgetExhausted
+                        << " invalidInput=" << searchDiagnostics.invalidInput;
                 }
+                if (auditRejection)
+                    dumpRejectedDecapitation(*neck, head, retainedPoints, neckPoints, headPoints, neckTriangles,
+                        snapshots, snapshotParts, retainedAuditSurfaces, searchDiagnostics);
+                if (!prewarmOnly && previousFailure != 13)
+                    Log(Debug::Warning) << "Decapitation retained-skin plane rejected: neckLength=" << neckLength
+                        << " retainedMaximum=" << prepared->retainedVertexMaximum << " cutDistance=" << cutDistance
+                        << " retainedRigs=" << prepared->retainedRigs.size() << " retainedVertices=" << prepared->retainedVertices
+                        << " neck=" << neck->getTrans().x() << "," << neck->getTrans().y() << "," << neck->getTrans().z()
+                        << " head=" << head.getTrans().x() << "," << head.getTrans().y() << "," << head.getTrans().z();
+                return false;
             }
             prepared->lower->setName("Brutal Decapitation Lower");
             prepared->upper->setName("Brutal Decapitation Upper");
@@ -4534,7 +4801,11 @@ namespace MWRender
             }
             mResourceSystem->getSceneManager()->recreateShaders(prepared->lower);
             mResourceSystem->getSceneManager()->recreateShaders(prepared->upper);
-            if(!prewarmOnly)transferBloodDecalsToHead(*prepared, true);
+            if(!prewarmOnly)
+            {
+                transferBloodDecalsToHead(*prepared, true);
+                prepared->prepareDrawBuffers();
+            }
             if(prewarmOnly)
             {
                 if(auto* compile=mResourceSystem->getSceneManager()->getIncrementalCompileOperation())
@@ -4552,19 +4823,25 @@ namespace MWRender
             }
             // All allocation, decoding and contour validation finished before any visible mutation.
             if(mDecapitation)mDecapitation->restore();
-            for(auto type:{ESM::PRT_Head,ESM::PRT_Hair,ESM::PRT_Neck})
-                if(mObjectParts[type])
+            bool replacedBodyPart = false;
+            for(int part=0;part<ESM::PRT_Count;++part)
+                if(replaced[part] && mObjectParts[part])
                 {
-                    auto node=mObjectParts[type]->getNode();
+                    if (part != ESM::PRT_Head && part != ESM::PRT_Hair && part != ESM::PRT_Neck)
+                        replacedBodyPart = true;
+                    auto node=mObjectParts[part]->getNode();
                     prepared->originals.emplace_back(node,node->getNodeMask());node->setNodeMask(0);
                 }
+            if (replacedBodyPart)
+                clearRagdollGarmentCoverage();
             neckNode->second->addChild(prepared->lower);
             headNode->second->addChild(prepared->upper);
             prepared->committed=true;
-            for(auto& retained:prepared->retainedRigs)
-                retained.geometry->setBonePoseOverrides(std::move(retained.poses));
+            for(auto& retainedRig:prepared->retainedRigs)
+                retainedRig.geometry->setBonePoseOverrides(std::move(retainedRig.poses));
             prepared->preparationMilliseconds=std::chrono::duration<double,std::milli>(
                 std::chrono::steady_clock::now()-preparationStart).count();
+            mDecapitationReplacedParts = replaced;
             mDecapitation=std::move(prepared);
             mDecapitationFailure=0;
             return true;

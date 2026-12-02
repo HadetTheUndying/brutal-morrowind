@@ -19,6 +19,11 @@ namespace SceneUtil
     class Skeleton;
     class Bone;
 
+    // Evaluates Transform nodes along path regardless of NodeMask, so hidden
+    // original body-part roots (such as Better Bodies' offset Chest/Groin/Neck
+    // nodes) still contribute their exact transform during CPU skin snapshots.
+    osg::Matrix computeLocalToWorldUnmasked(const osg::NodePath& path, bool ignoreCameras = true);
+
     // TODO: This class has a lot of issues.
     // - We require too many workarounds to ensure safety.
     // - mSourceGeometry should be const, but can not be const because of a use case in shadervisitor.cpp.

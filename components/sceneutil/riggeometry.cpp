@@ -17,6 +17,29 @@
 
 namespace SceneUtil
 {
+    osg::Matrix computeLocalToWorldUnmasked(const osg::NodePath& path, bool ignoreCameras)
+    {
+        osg::Matrix matrix;
+        std::size_t start = 0;
+        if (ignoreCameras)
+        {
+            for (std::size_t j = path.size(); j-- > 0;)
+            {
+                if (const osg::Camera* camera = path[j]->asCamera())
+                {
+                    if (camera->getReferenceFrame() != osg::Transform::RELATIVE_RF || camera->getNumParents() == 0)
+                    {
+                        start = j + 1;
+                        break;
+                    }
+                }
+            }
+        }
+        for (std::size_t i = start; i < path.size(); ++i)
+            if (const osg::Transform* transform = path[i]->asTransform())
+                transform->computeLocalToWorldMatrix(matrix, nullptr);
+        return matrix;
+    }
 
     RigGeometry::RigGeometry()
     {
@@ -139,8 +162,8 @@ namespace SceneUtil
         osg::Matrixf skeletonInverse, drawableWorld;
         if (referenceOrigin)
         {
-            auto skeletonWorld = osg::computeLocalToWorld(osg::NodePath(path.begin(), skel + 1));
-            auto localDrawableWorld = osg::computeLocalToWorld(path);
+            auto skeletonWorld = computeLocalToWorldUnmasked(osg::NodePath(path.begin(), skel + 1));
+            auto localDrawableWorld = computeLocalToWorldUnmasked(path);
             skeletonWorld.setTrans(skeletonWorld.getTrans() - *referenceOrigin);
             localDrawableWorld.setTrans(localDrawableWorld.getTrans() - *referenceOrigin);
             skeletonInverse = osg::Matrixf::inverse(skeletonWorld);
@@ -150,8 +173,8 @@ namespace SceneUtil
         {
             // Head and bisection snapshots evaluate the full skeleton path.
             skeletonInverse = osg::Matrixf::inverse(
-                osg::computeLocalToWorld(osg::NodePath(path.begin(), skel + 1)));
-            drawableWorld = osg::computeLocalToWorld(path);
+                computeLocalToWorldUnmasked(osg::NodePath(path.begin(), skel + 1)));
+            drawableWorld = computeLocalToWorldUnmasked(path);
         }
         const osg::Matrixf suffix = osg::Matrixf(compensation) * mData->mTransform * drawableWorld;
         std::vector<osg::Matrixf> matrices;

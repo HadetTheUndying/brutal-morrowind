@@ -499,7 +499,7 @@ namespace MWRender
             }
             ++capLoops;
         }
-        if (exteriorPoints.empty() || reconstructionError >= .01f) { failure = 10; return false; }
+        if (exteriorPoints.empty() || reconstructionError >= .02f) { failure = 10; return false; }
         osg::Vec3f surfaceCenter;
         for (const auto& point : exteriorPoints) surfaceCenter += point - center;
         surfaceCenter = center + surfaceCenter / float(exteriorPoints.size());

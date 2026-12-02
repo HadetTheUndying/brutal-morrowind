@@ -202,6 +202,7 @@ namespace MWRender
         std::unique_ptr<DecapitationGeometry> mDecapitation;
         std::unique_ptr<BisectionGeometry> mBisection;
         std::unique_ptr<LimbSeveringGeometry> mLimbSevering;
+        std::array<bool, ESM::PRT_Count> mDecapitationReplacedParts{};
         std::array<bool, ESM::PRT_Count> mLimbReplacedParts{};
         int mLimbSeveringFailure = 0;
         bool rebuildSeveredLimbs(unsigned mask);
