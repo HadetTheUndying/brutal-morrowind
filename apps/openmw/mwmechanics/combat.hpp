@@ -8,6 +8,8 @@
 
 #include <osg/Vec3f>
 
+#include <components/esm/refid.hpp>
+
 #include "../mwworld/ptr.hpp"
 
 namespace MWRender
@@ -18,6 +20,22 @@ namespace MWRender
 namespace MWMechanics
 {
     inline constexpr float sNpcGuardContactMargin = 4.f;
+    inline constexpr float sBrutalLethalMagicWindow = 3.f;
+
+    struct BrutalLethalMagicResult
+    {
+        bool mKilled = false;
+        float mDamageDealt = 0.f;
+        bool mExplosiveElement = false;
+        bool mPoisonOnly = false;
+    };
+
+    bool canCompressLethalMagic(const MWWorld::Ptr& target);
+    bool isHealthDamageMagicEffect(ESM::RefId effectId);
+    void attributeLethalMagicKill(const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker);
+    BrutalLethalMagicResult compressLethalMagicDamage(const MWWorld::Ptr& target,
+        float windowSeconds = sBrutalLethalMagicWindow, const MWWorld::Ptr& fallbackAttacker = MWWorld::Ptr());
+    void startMagicLethalRagdoll(const MWWorld::Ptr& target, const osg::Vec3f& velocity, const osg::Vec3f& hitPoint);
 
     std::uint64_t nextCombatAttackId();
     std::uint64_t getLastCombatAttackId();
@@ -30,7 +48,7 @@ namespace MWMechanics
     void recordBrutalNpcHealthLoss(const MWWorld::Ptr& actor, float previousHealth);
 
     bool applyOnStrikeEnchantment(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& object,
-        const osg::Vec3f& hitPosition, const bool fromProjectile = false);
+        const osg::Vec3f& hitPosition, const bool fromProjectile = false, const bool deferLethalForHitAction = false);
 
     /// @return can we block the attack?
     // Dark Messiah sword parry outcomes (CreatureStats::mBrutalParryResult).

@@ -761,7 +761,7 @@ namespace MWLua
         const MWWorld::Ptr& ammo, int attackType, float attackStrength, float damage, bool isHealth,
         const osg::Vec3f& hitPos, bool successful, MWMechanics::DamageSourceType sourceType, uint64_t brutalAttackId,
         bool brutalPowered, bool brutalBlocked, int contactPart, bool brutalGroundFinisher,
-        const osg::Vec3f* contactNormal, bool brutalCharged)
+        const osg::Vec3f* contactNormal, bool brutalCharged, bool brutalOnStrikeMagic)
     {
         const bool rangedContact
             = sourceType == MWMechanics::DamageSourceType::Ranged && contactNormal && victim.getClass().isNpc();
@@ -797,6 +797,7 @@ namespace MWLua
             data["brutalPowered"] = brutalPowered;
             data["brutalGroundFinisher"] = brutalGroundFinisher;
             data["brutalCharged"] = brutalCharged;
+            data["brutalOnStrikeMagic"] = brutalOnStrikeMagic;
             data["brutalWeak"] = sourceType == MWMechanics::DamageSourceType::Melee
                 && !attacker.isEmpty() && MWMechanics::isBrutalWeakMeleeStrike(attacker);
             const auto& game = Settings::game();

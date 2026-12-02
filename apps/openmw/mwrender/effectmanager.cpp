@@ -363,13 +363,34 @@ namespace MWRender
     {
         using Key = std::pair<int, int>;
         std::map<Key, std::vector<BrutalParticleBatch::Particle>> particles;
+        const bool blendFrames = dt > 0.f && dt < 0.015f;
         for (const auto& particle : mBrutalParticles)
         {
-            const int frame = particle.variant == 4 && !mCutSprayFrames.empty()
-                ? std::min(int(mCutSprayFrames.size()) - 1, int(particle.age * 25.f)) : -1;
             const float fade = 1.f - particle.age / particle.life;
-            particles[{particle.variant, frame}].push_back(
-                {particle.position, particle.size, fade * fade * particle.opacity});
+            const float alpha = fade * fade * particle.opacity;
+            if (particle.variant == 4 && !mCutSprayFrames.empty())
+            {
+                const int maxFrame = int(mCutSprayFrames.size()) - 1;
+                const float exact = std::clamp(particle.age * 25.f, 0.f, float(maxFrame));
+                const int frame0 = int(exact);
+                const int frame1 = std::min(maxFrame, frame0 + 1);
+                const float frac = exact - float(frame0);
+                if (blendFrames && frame1 != frame0 && frac > 0.01f && frac < 0.99f)
+                {
+                    particles[{particle.variant, frame0}].push_back(
+                        {particle.position, particle.size, alpha * (1.f - frac)});
+                    particles[{particle.variant, frame1}].push_back(
+                        {particle.position, particle.size, alpha * frac});
+                }
+                else
+                {
+                    particles[{particle.variant, frame0}].push_back({particle.position, particle.size, alpha});
+                }
+            }
+            else
+            {
+                particles[{particle.variant, -1}].push_back({particle.position, particle.size, alpha});
+            }
         }
         for (auto it = mBrutalParticleBatches.begin(); it != mBrutalParticleBatches.end();)
             if (!particles.contains(it->first))

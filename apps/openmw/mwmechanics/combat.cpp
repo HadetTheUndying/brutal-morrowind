@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
+#include <limits>
+#include <set>
 #include <sstream>
 #include <vector>
 
@@ -30,15 +32,18 @@
 #include "../mwbase/soundmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
+#include "../mwphysics/creaturerig.hpp"
 #include "../mwphysics/raycasting.hpp"
 #include "../mwrender/animation.hpp"
 #include "../mwrender/npcanimation.hpp"
 
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/class.hpp"
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/globals.hpp"
 #include "../mwworld/inventorystore.hpp"
+#include "../mwworld/worldmodel.hpp"
 
 #include "actorutil.hpp"
 #include "difficultyscaling.hpp"
@@ -94,8 +99,282 @@ namespace MWMechanics
             stats.mBrutalFleeUntil = now + game.mBrutalNpcFleeTime;
     }
 
+    bool canCompressLethalMagic(const MWWorld::Ptr& target)
+    {
+        if (!Settings::game().mBrutalRagdoll || target.isEmpty() || !target.isInCell() || !target.getClass().isActor())
+            return false;
+        if (target == getPlayer())
+            return false;
+        if (target.getType() != ESM::REC_NPC_ && !MWPhysics::findCreatureRig(target))
+            return false;
+        const auto& stats = target.getClass().getCreatureStats(target);
+        if (stats.isDead() || stats.mBrutalBackstabVictim || isBrutalClinchProtected(target))
+            return false;
+        return true;
+    }
+
+    bool isHealthDamageMagicEffect(ESM::RefId effectId)
+    {
+        return effectId == ESM::MagicEffect::FireDamage
+            || effectId == ESM::MagicEffect::ShockDamage
+            || effectId == ESM::MagicEffect::FrostDamage
+            || effectId == ESM::MagicEffect::DamageHealth
+            || effectId == ESM::MagicEffect::Poison
+            || effectId == ESM::MagicEffect::AbsorbHealth
+            || effectId == ESM::MagicEffect::DrainHealth
+            || effectId == ESM::MagicEffect::SunDamage;
+    }
+
+    void attributeLethalMagicKill(const MWWorld::Ptr& victim, const MWWorld::Ptr& fallbackAttacker)
+    {
+        if (victim.isEmpty() || !victim.getClass().isActor())
+            return;
+        const auto& stats = victim.getClass().getCreatureStats(victim);
+        const MWWorld::Ptr player = getPlayer();
+        std::set<MWWorld::Ptr> playerFollowers;
+        MWBase::Environment::get().getMechanicsManager()->getActorsSidingWith(player, playerFollowers);
+
+        bool credited = false;
+        for (const ActiveSpells::ActiveSpellParams& spell : stats.getActiveSpells())
+        {
+            const MWWorld::Ptr caster = MWBase::Environment::get().getWorldModel()->getPtr(spell.getCaster());
+            if (caster.isEmpty())
+                continue;
+            bool hasDamage = false;
+            for (const auto& effect : spell.getEffects())
+            {
+                if (isHealthDamageMagicEffect(effect.mEffectId))
+                {
+                    hasDamage = true;
+                    break;
+                }
+            }
+            if (!hasDamage)
+                continue;
+            if (caster.getClass().isNpc() && caster.getClass().getNpcStats(caster).isWerewolf())
+                caster.getClass().getNpcStats(caster).addWerewolfKill();
+            if (caster == player || playerFollowers.find(caster) != playerFollowers.end())
+            {
+                MWBase::Environment::get().getMechanicsManager()->actorKilled(victim, player);
+                credited = true;
+                break;
+            }
+        }
+        if (!credited && !fallbackAttacker.isEmpty() && fallbackAttacker.getClass().isActor())
+        {
+            if (fallbackAttacker.getClass().isNpc() && fallbackAttacker.getClass().getNpcStats(fallbackAttacker).isWerewolf())
+                fallbackAttacker.getClass().getNpcStats(fallbackAttacker).addWerewolfKill();
+            MWBase::Environment::get().getMechanicsManager()->actorKilled(victim, fallbackAttacker);
+        }
+    }
+
+    BrutalLethalMagicResult compressLethalMagicDamage(
+        const MWWorld::Ptr& target, float windowSeconds, const MWWorld::Ptr& fallbackAttacker)
+    {
+        BrutalLethalMagicResult result;
+        if (windowSeconds <= 0.f || !canCompressLethalMagic(target))
+            return result;
+
+        auto& stats = target.getClass().getCreatureStats(target);
+        const float healthBefore = stats.getHealth().getCurrent();
+        if (healthBefore <= 0.f)
+            return result;
+        const float maxHealth = std::max(healthBefore, stats.getHealth().getModified());
+
+        MWBase::World* world = MWBase::Environment::get().getWorld();
+        const bool inExterior = target.getCell()->isExterior() || target.getCell()->isQuasiExterior();
+        float sunDamageScale = 0.f;
+        if (inExterior)
+        {
+            const float sunRisen = world->getSunPercentage();
+            static const float fMagicSunBlockedMult
+                = world->getStore().get<ESM::GameSetting>().find("fMagicSunBlockedMult")->mValue.getFloat();
+            sunDamageScale = std::clamp(
+                std::max(world->getSunVisibility() * sunRisen, fMagicSunBlockedMult * sunRisen), 0.f, 1.f);
+        }
+
+        struct RateEntry
+        {
+            float mRate = 0.f; // HP/s (negative = damage, positive = restore)
+            float mEnd = 0.f; // seconds remaining clamped to windowSeconds
+            ESM::RefId mEffectId;
+            ESM::RefNum mCaster;
+        };
+        struct StepEntry
+        {
+            float mTime = 0.f;
+            float mDelta = 0.f; // discrete HP restore on DrainHealth expiry
+        };
+
+        std::vector<RateEntry> rates;
+        std::vector<StepEntry> steps;
+        std::vector<float> times{ 0.f, windowSeconds };
+        bool hasDamage = false;
+        bool hasNonPoisonDamage = false;
+        bool hasExplosiveElement = false;
+
+        for (const ActiveSpells::ActiveSpellParams& spell : stats.getActiveSpells())
+        {
+            const bool isTemporary = spell.hasFlag(ESM::ActiveSpells::Flag_Temporary);
+            for (const ESM::ActiveEffect& effect : spell.getEffects())
+            {
+                if (effect.mFlags & ESM::ActiveEffect::Flag_Invalid)
+                    continue;
+                if (effect.mEffectId == ESM::MagicEffect::DrainHealth)
+                {
+                    if (isTemporary && (effect.mFlags & ESM::ActiveEffect::Flag_Applied)
+                        && effect.mTimeLeft > 0.f && effect.mTimeLeft < windowSeconds && effect.mMagnitude > 0.f)
+                    {
+                        steps.push_back({ effect.mTimeLeft, effect.mMagnitude });
+                        times.push_back(effect.mTimeLeft);
+                    }
+                    continue;
+                }
+                if (isTemporary && (effect.mDuration == 0.f || effect.mTimeLeft <= 0.f))
+                    continue;
+
+                const float end = isTemporary ? std::min(effect.mTimeLeft, windowSeconds) : windowSeconds;
+                if (end <= 0.f)
+                    continue;
+
+                const float avgMag = 0.5f * (effect.mMinMagnitude + effect.mMaxMagnitude);
+                if (avgMag <= 0.f)
+                    continue;
+
+                if (effect.mEffectId == ESM::MagicEffect::RestoreHealth)
+                {
+                    rates.push_back({ avgMag, end, effect.mEffectId, spell.getCaster() });
+                    if (end < windowSeconds)
+                        times.push_back(end);
+                    continue;
+                }
+
+                float dmgRate = 0.f;
+                if (effect.mEffectId == ESM::MagicEffect::FireDamage
+                    || effect.mEffectId == ESM::MagicEffect::ShockDamage
+                    || effect.mEffectId == ESM::MagicEffect::FrostDamage
+                    || effect.mEffectId == ESM::MagicEffect::DamageHealth
+                    || effect.mEffectId == ESM::MagicEffect::Poison
+                    || effect.mEffectId == ESM::MagicEffect::AbsorbHealth)
+                {
+                    dmgRate = avgMag;
+                }
+                else if (effect.mEffectId == ESM::MagicEffect::SunDamage)
+                {
+                    dmgRate = avgMag * sunDamageScale;
+                }
+                if (dmgRate <= 0.f)
+                    continue;
+
+                hasDamage = true;
+                if (effect.mEffectId == ESM::MagicEffect::FireDamage
+                    || effect.mEffectId == ESM::MagicEffect::ShockDamage)
+                    hasExplosiveElement = true;
+                if (effect.mEffectId != ESM::MagicEffect::Poison)
+                    hasNonPoisonDamage = true;
+
+                rates.push_back({ -dmgRate, end, effect.mEffectId, spell.getCaster() });
+                if (end < windowSeconds)
+                    times.push_back(end);
+            }
+        }
+
+        if (!hasDamage)
+            return result;
+
+        std::sort(times.begin(), times.end());
+        times.erase(std::unique(times.begin(), times.end(), [](float a, float b) { return std::abs(a - b) < 1e-4f; }),
+            times.end());
+
+        float hp = healthBefore;
+        float deathTime = -1.f;
+        for (std::size_t i = 0; i + 1 < times.size(); ++i)
+        {
+            const float t0 = times[i];
+            const float t1 = times[i + 1];
+            const float dt = t1 - t0;
+            if (dt <= 0.f)
+                continue;
+
+            // Apply any DrainHealth expirations occurring at t0 before advancing through (t0, t1).
+            for (const StepEntry& step : steps)
+            {
+                if (std::abs(step.mTime - t0) < 1e-4f)
+                    hp = std::min(maxHealth, hp + step.mDelta);
+            }
+
+            const float mid = 0.5f * (t0 + t1);
+            float netRate = 0.f;
+            for (const RateEntry& entry : rates)
+            {
+                if (mid < entry.mEnd)
+                    netRate += entry.mRate;
+            }
+            // OpenMW kills actors as soon as current health drops below 1.0.
+            if (netRate < 0.f && hp + netRate * dt < 1.f)
+            {
+                deathTime = t0 + std::max(0.f, (hp - 1.f) / (-netRate));
+                break;
+            }
+            hp = std::min(maxHealth, hp + netRate * dt);
+        }
+
+        if (deathTime < 0.f)
+            return result;
+
+        // Credit AbsorbHealth casters for the compressed damage up to deathTime.
+        for (const RateEntry& entry : rates)
+        {
+            if (entry.mEffectId != ESM::MagicEffect::AbsorbHealth || !entry.mCaster.isSet())
+                continue;
+            const float activeDt = std::min(entry.mEnd, deathTime);
+            const float heal = (-entry.mRate) * activeDt;
+            if (heal <= 0.f)
+                continue;
+            const MWWorld::Ptr caster = MWBase::Environment::get().getWorldModel()->getPtr(entry.mCaster);
+            if (!caster.isEmpty() && caster.getClass().isActor()
+                && !caster.getClass().getCreatureStats(caster).isDead())
+            {
+                auto& casterStats = caster.getClass().getCreatureStats(caster);
+                auto casterHealth = casterStats.getHealth();
+                casterHealth.setCurrent(casterHealth.getCurrent() + heal);
+                casterStats.setHealth(casterHealth);
+            }
+        }
+
+        auto health = stats.getHealth();
+        health.setCurrent(0.f);
+        stats.setHealth(health);
+
+        attributeLethalMagicKill(target, fallbackAttacker);
+
+        result.mKilled = true;
+        result.mDamageDealt = healthBefore;
+        result.mExplosiveElement = hasExplosiveElement;
+        result.mPoisonOnly = !hasNonPoisonDamage;
+        return result;
+    }
+
+    void startMagicLethalRagdoll(const MWWorld::Ptr& target, const osg::Vec3f& velocity, const osg::Vec3f& hitPoint)
+    {
+        if (!Settings::game().mBrutalRagdoll || target.isEmpty() || target == getPlayer() || !target.isInCell()
+            || !target.getClass().isActor() || !target.getClass().getCreatureStats(target).isDead())
+            return;
+        if (target.getType() != ESM::REC_NPC_ && !MWPhysics::findCreatureRig(target))
+            return;
+        try
+        {
+            auto world = MWBase::Environment::get().getWorld();
+            world->startNpcRagdoll(target, velocity, hitPoint);
+        }
+        catch (const std::exception& error)
+        {
+            Log(Debug::Warning) << "Immediate lethal magic ragdoll unavailable: " << error.what();
+        }
+    }
+
     bool applyOnStrikeEnchantment(const MWWorld::Ptr& attacker, const MWWorld::Ptr& victim, const MWWorld::Ptr& object,
-        const osg::Vec3f& hitPosition, const bool fromProjectile)
+        const osg::Vec3f& hitPosition, const bool fromProjectile, const bool deferLethalForHitAction)
     {
         const ESM::RefId enchantmentName = !object.isEmpty() ? object.getClass().getEnchantment(object) : ESM::RefId();
         if (!enchantmentName.empty())
@@ -106,10 +385,30 @@ namespace MWMechanics
             {
                 MWMechanics::CastSpell cast(attacker, victim, fromProjectile);
                 cast.mHitPosition = hitPosition;
+                cast.mDeferLethalToWeaponHit = deferLethalForHitAction;
                 cast.cast(object, false);
                 // Apply magic effects directly instead of waiting a frame to allow soul trap to work on one-hit kills
                 if (!victim.isEmpty() && victim.getClass().isActor())
+                {
+                    const bool defer = deferLethalForHitAction && canCompressLethalMagic(victim);
+                    struct DeferGuard
+                    {
+                        CreatureStats* mStats = nullptr;
+                        ~DeferGuard()
+                        {
+                            if (mStats)
+                                mStats->mBrutalDeferOnStrikeLethal = false;
+                        }
+                    } guard;
+                    if (defer)
+                    {
+                        auto& victimStats = victim.getClass().getCreatureStats(victim);
+                        victimStats.mBrutalDeferOnStrikeLethal = true;
+                        victimStats.mBrutalDeferredOnStrikeAttacker = MWWorld::SafePtr(attacker);
+                        guard.mStats = &victimStats;
+                    }
                     MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(victim);
+                }
                 return true;
             }
         }
@@ -1055,7 +1354,7 @@ namespace MWMechanics
 
         // Apply "On hit" effect of the projectile
         const osg::Vec3f& impactPosition = contact ? contact->mPosition : hitPosition;
-        bool appliedEnchantment = applyOnStrikeEnchantment(attacker, victim, projectile, impactPosition, true);
+        bool appliedEnchantment = applyOnStrikeEnchantment(attacker, victim, projectile, impactPosition, true, validVictim);
 
         if (validVictim)
         {
@@ -1072,7 +1371,7 @@ namespace MWMechanics
             const int part = contact && contact->mPart >= 0 ? contact->mPart : finisherHit ? ESM::PRT_Head : -1;
             MWBase::Environment::get().getLuaManager()->onHit(attacker, victim, weapon, projectile, 0, attackStrength,
                 damage, true, impactPosition, true, MWMechanics::DamageSourceType::Ranged, attackId, finisherHit,
-                false, part, false, contact ? &contact->mNormal : nullptr);
+                false, part, false, contact ? &contact->mNormal : nullptr, false, appliedEnchantment);
             return ProjectileOutcome::Body;
         }
         return ProjectileOutcome::NoActor;

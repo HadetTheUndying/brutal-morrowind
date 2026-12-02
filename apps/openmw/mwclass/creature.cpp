@@ -362,8 +362,9 @@ namespace MWClass
         }
 
         // Apply "On hit" enchanted weapons only when the body is also in reach.
+        bool appliedOnStrikeMagic = false;
         if (!weapon.isEmpty())
-            MWMechanics::applyOnStrikeEnchantment(ptr, victim, weapon, hitPosition);
+            appliedOnStrikeMagic = MWMechanics::applyOnStrikeEnchantment(ptr, victim, weapon, hitPosition, false, true);
 
         MWMechanics::applyElementalShields(ptr, victim);
 
@@ -374,7 +375,8 @@ namespace MWClass
         MWMechanics::diseaseContact(victim, ptr);
 
         MWBase::Environment::get().getLuaManager()->onHit(ptr, victim, weapon, MWWorld::Ptr(), type, attackStrength,
-            damage, healthdmg, hitPosition, true, MWMechanics::DamageSourceType::Melee, 0, false, brutalBlocked, contactPart);
+            damage, healthdmg, hitPosition, true, MWMechanics::DamageSourceType::Melee, 0, false, brutalBlocked, contactPart,
+            false, nullptr, false, appliedOnStrikeMagic);
     }
 
     void Creature::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,

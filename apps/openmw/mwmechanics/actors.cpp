@@ -48,6 +48,7 @@
 #include "actor.hpp"
 #include "actorutil.hpp"
 #include "aicombat.hpp"
+#include "combat.hpp"
 #include "aicombataction.hpp"
 #include "aifollow.hpp"
 #include "aipursue.hpp"
@@ -414,7 +415,27 @@ namespace MWMechanics
 
     void Actors::updateActor(const MWWorld::Ptr& ptr, float duration, bool deferFatigue) const
     {
-        ptr.getClass().getCreatureStats(ptr).updateAwareness(duration);
+        auto& stats = ptr.getClass().getCreatureStats(ptr);
+        if (!stats.isDead() && stats.mBrutalDeferredOnStrikeKill)
+        {
+            // Allow one full frame for Lua HitAction to consume the deferred
+            // instant on-strike kill before finalizing it as a safety net.
+            if (stats.mBrutalDeferredOnStrikeTicks > 1)
+                --stats.mBrutalDeferredOnStrikeTicks;
+            else
+            {
+                stats.mBrutalDeferredOnStrikeKill = false;
+                stats.mBrutalDeferredOnStrikeTicks = 0;
+                stats.mBrutalDeferredOnStrikeHealth = 0.f;
+                const MWWorld::Ptr attacker = std::exchange(stats.mBrutalDeferredOnStrikeAttacker, {}).ptrOrEmpty();
+                auto health = stats.getHealth();
+                health.setCurrent(0.f);
+                stats.setHealth(health);
+                attributeLethalMagicKill(ptr, attacker);
+                return;
+            }
+        }
+        stats.updateAwareness(duration);
         // magic effects
         adjustMagicEffects(ptr, duration);
 

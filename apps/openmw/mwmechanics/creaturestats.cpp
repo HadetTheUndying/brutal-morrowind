@@ -174,6 +174,7 @@ namespace MWMechanics
         if (index < 0 || index > 2)
             throw std::runtime_error("dynamic stat index is out of range");
 
+        const float previousHealth = index == 0 ? mDynamic[0].getCurrent() : 0.f;
         mDynamic[index] = value;
         // Synchronize on the main-thread stat write, including Lua's queued
         // changes and Restore Fatigue. Read-only queries must not change it.
@@ -182,6 +183,17 @@ namespace MWMechanics
 
         if (index == 0 && mDynamic[index].getCurrent() < 1)
         {
+            if (!mDead && mBrutalDeferOnStrikeLethal)
+            {
+                // Hold instant on-strike magic deaths at 1 HP for one frame so the
+                // matching weapon HitAction owns ragdoll impulse, blood and dismemberment.
+                if (!mBrutalDeferredOnStrikeKill)
+                    mBrutalDeferredOnStrikeHealth = std::max(1.f, previousHealth);
+                mBrutalDeferredOnStrikeKill = true;
+                mBrutalDeferredOnStrikeTicks = 2;
+                mDynamic[index].setCurrent(1.f);
+                return;
+            }
             if (!mDead)
                 mTimeOfDeath = MWBase::Environment::get().getWorld()->getTimeStamp();
 
@@ -270,6 +282,10 @@ namespace MWMechanics
         if (mDead)
         {
             mBrutalPlayerDeathPush = {};
+            mBrutalDeferOnStrikeLethal = mBrutalDeferredOnStrikeKill = false;
+            mBrutalDeferredOnStrikeTicks = 0;
+            mBrutalDeferredOnStrikeHealth = 0.f;
+            mBrutalDeferredOnStrikeAttacker = {};
             mDynamic[0].setCurrent(mDynamic[0].getBase());
             mDead = false;
             mDeathAnimationFinished = false;
@@ -575,6 +591,10 @@ namespace MWMechanics
         mBrutalCounterRequests = mBrutalCounterStarts = mBrutalCounterCancellations = 0;
         mBrutalTargetPassive = 0.f;
         mBrutalPlayerDeathPush = {};
+        mBrutalDeferOnStrikeLethal = mBrutalDeferredOnStrikeKill = false;
+        mBrutalDeferredOnStrikeTicks = 0;
+        mBrutalDeferredOnStrikeHealth = 0.f;
+        mBrutalDeferredOnStrikeAttacker = {};
         mBrutalWoundedFall = {};
         mBrutalWoundedFallAttacker = {};
         mBrutalFleeUntil = 0.0;

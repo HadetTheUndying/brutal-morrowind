@@ -779,8 +779,9 @@ namespace MWClass
             damage *= store.find("fCombatKODamageMult")->mValue.getFloat();
 
         // Apply "On hit" enchanted weapons
+        bool appliedOnStrikeMagic = false;
         if (!followThroughWeapon)
-            MWMechanics::applyOnStrikeEnchantment(ptr, victim, weapon, hitPosition);
+            appliedOnStrikeMagic = MWMechanics::applyOnStrikeEnchantment(ptr, victim, weapon, hitPosition, false, true);
 
         MWMechanics::applyElementalShields(ptr, victim);
 
@@ -797,7 +798,8 @@ namespace MWClass
         brutalSuccessful = true;
         MWBase::Environment::get().getLuaManager()->onHit(ptr, victim, weapon, MWWorld::Ptr(), type, attackStrength,
             damage, healthdmg, hitPosition, true, MWMechanics::DamageSourceType::Melee, brutalAttackId, brutalPowered,
-            brutalBlocked, contactPart, groundFinisher, nullptr, MWMechanics::isBrutalChargedAttack(ptr, attackStrength));
+            brutalBlocked, contactPart, groundFinisher, nullptr, MWMechanics::isBrutalChargedAttack(ptr, attackStrength),
+            appliedOnStrikeMagic);
     }
 
     void Npc::onHit(const MWWorld::Ptr& ptr, const std::map<std::string, float>& damages, ESM::RefId object,

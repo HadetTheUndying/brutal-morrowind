@@ -115,6 +115,12 @@ namespace MWRender
         std::string mEffectId;
         bool mLoop;
         std::string mBoneName;
+        osg::observer_ptr<osg::Group> mInsertRoot;
+        osg::observer_ptr<osg::Node> mRagdollTrackBone;
+        std::shared_ptr<bool> mRagdollActive;
+        osg::Vec3f mBaseOffset;
+        osg::Vec3f mStandingTrackLocal;
+        bool mTrackRagdollTorso = false;
     };
 
     class Animation : public osg::Referenced
@@ -274,6 +280,7 @@ namespace MWRender
         ActiveControllersVector mRagdollRecoveryControllers;
         int mRequestedActive = 2;
         std::vector<std::pair<osg::ref_ptr<osg::MatrixTransform>, osg::Matrixf>> mRagdollLocalPose;
+        std::shared_ptr<bool> mRagdollActive = std::make_shared<bool>(false);
 
         MWWorld::Ptr mPtr;
 
@@ -674,12 +681,14 @@ namespace MWRender
     public:
         UpdateVfxCallback(EffectParams& params)
             : mFinished(false)
+            , mHasLooped(false)
             , mParams(params)
             , mStartingTime(0)
         {
         }
 
         bool mFinished;
+        bool mHasLooped;
         EffectParams mParams;
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);

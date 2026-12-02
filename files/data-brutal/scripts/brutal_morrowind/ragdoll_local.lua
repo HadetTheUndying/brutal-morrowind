@@ -21,7 +21,8 @@ local function deathVelocity()
 end
 I.Combat.addOnHitHandler(function(attack)
     if not settings.get('ragdollEnabled') then return end
-    if attack.successful and not attack.brutalBlocked and ((attack.damage or {}).health or 0) > 0
+    if attack.successful and not attack.brutalBlocked
+        and (((attack.damage or {}).health or 0) > 0 or attack.brutalOnStrikeMagic)
         and attack.attacker and attack.attacker:isValid() then
         authoredVelocity = nil
         if attack.brutalKick and not attack.brutalSlide and not attack.brutalSuperKick

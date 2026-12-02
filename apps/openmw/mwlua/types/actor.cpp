@@ -1619,11 +1619,16 @@ namespace MWLua
                     successful = options.get<bool>("successful"), sourceType = sourceType, lethalVelocity, lethalPoint,
                     worldBlood = physical && !options.get_or("brutalBlocked", false), impact, impactDirection,
                     powered = options.get_or("brutalPowered", false),
+                    blocked = options.get_or("brutalBlocked", false),
+                    onStrikeMagic = options.get_or("brutalOnStrikeMagic", false),
+                    brutalSlide = options.get_or("brutalSlide", false),
+                    brutalSuperKick = options.get_or("brutalSuperKick", false),
                     ordinaryKick = options.get_or("brutalKick", false) && !options.get_or("brutalSuperKick", false)
                         && !options.get_or("brutalSlide", false),
                     attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false),
                     specialMelee = options.get_or("brutalKick", false)
                         || options.get<sol::optional<std::string>>("brutalBash").has_value(),
+                    physical,
                     receiptAttack = std::move(receiptAttack),
                     serializer = context.mSerializer, lua = context.mLua, manager = context.mLuaManager] {
                     MWWorld::Ptr attackerPtr;
@@ -1631,9 +1636,17 @@ namespace MWLua
                         attackerPtr = attacker->ptrOrEmpty();
                     const auto target = self.ptrOrEmpty();
                     if (target.isEmpty()) return;
-                    const auto& stats = target.getClass().getCreatureStats(target);
+                    auto& stats = target.getClass().getCreatureStats(target);
                     const bool aliveBefore = !stats.isDead();
-                    const float healthBefore = stats.getHealth().getCurrent();
+                    const bool deferredOnStrikeKill = std::exchange(stats.mBrutalDeferredOnStrikeKill, false);
+                    stats.mBrutalDeferredOnStrikeTicks = 0;
+                    const float deferredOnStrikeHealth = std::exchange(stats.mBrutalDeferredOnStrikeHealth, 0.f);
+                    const MWWorld::Ptr deferredAttacker
+                        = std::exchange(stats.mBrutalDeferredOnStrikeAttacker, {}).ptrOrEmpty();
+                    const float healthNowBeforeOnHit = stats.getHealth().getCurrent();
+                    const float healthBefore = deferredOnStrikeKill
+                        ? std::max(healthNowBeforeOnHit, deferredOnStrikeHealth)
+                        : healthNowBeforeOnHit;
                     const float fatigueBefore = stats.getFatigue().getCurrent();
                     const float maximumHealth = stats.getHealth().getModified();
                     const bool light = target.getClass().isNpc() && target != MWMechanics::getPlayer()
@@ -1643,8 +1656,27 @@ namespace MWLua
                         MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
                     target.getClass().onHit(
                         target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak, specialMelee);
+                    const float physicalHealthDamage
+                        = std::max(0.f, healthNowBeforeOnHit - stats.getHealth().getCurrent());
+                    if (aliveBefore && !stats.isDead())
+                    {
+                        if (deferredOnStrikeKill)
+                        {
+                            auto health = stats.getHealth();
+                            health.setCurrent(0.f);
+                            stats.setHealth(health);
+                            MWMechanics::attributeLethalMagicKill(
+                                target, !attackerPtr.isEmpty() ? attackerPtr : deferredAttacker);
+                        }
+                        else if (physical && successful && !blocked && !specialMelee && !brutalSlide && !brutalSuperKick
+                            && (physicalHealthDamage > 0.f || onStrikeMagic))
+                        {
+                            MWMechanics::compressLethalMagicDamage(
+                                target, MWMechanics::sBrutalLethalMagicWindow, attackerPtr);
+                        }
+                    }
                     const float healthDamage = std::max(0.f, healthBefore - stats.getHealth().getCurrent());
-                    if (worldBlood && successful && aliveBefore && healthDamage > 0.f)
+                    if (worldBlood && successful && aliveBefore && physicalHealthDamage > 0.f)
                     {
                         if (auto* blood = MWRender::BrutalBlood::get())
                         {

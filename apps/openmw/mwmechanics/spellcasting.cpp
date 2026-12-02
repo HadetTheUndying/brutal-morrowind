@@ -7,6 +7,7 @@
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/misc/strings/format.hpp>
+#include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
@@ -21,6 +22,7 @@
 #include "../mwrender/animation.hpp"
 
 #include "actorutil.hpp"
+#include "combat.hpp"
 #include "creaturestats.hpp"
 #include "spelleffects.hpp"
 #include "spellutil.hpp"
@@ -245,7 +247,139 @@ namespace MWMechanics
                 if (targetIsActor)
                 {
                     if (!targetIsDeadActor)
+                    {
                         target.getClass().getCreatureStats(target).getActiveSpells().addSpell(params);
+
+                        const bool weaponPrimary = mDeferLethalToWeaponHit && !exploded && target == mTarget;
+                        if (!weaponPrimary && target != mCaster && (range != ESM::RT_Self || mFromProjectile)
+                            && canCompressLethalMagic(target))
+                        {
+                            bool hasHealthDamage = false;
+                            bool explosiveElement = false;
+                            bool hasNonPoison = false;
+                            bool hasArea = exploded;
+                            for (const auto& eff : params.getEffects())
+                            {
+                                if (!isHealthDamageMagicEffect(eff.mEffectId))
+                                    continue;
+                                hasHealthDamage = true;
+                                if (eff.mEffectId == ESM::MagicEffect::FireDamage
+                                    || eff.mEffectId == ESM::MagicEffect::ShockDamage)
+                                    explosiveElement = true;
+                                if (eff.mEffectId != ESM::MagicEffect::Poison)
+                                    hasNonPoison = true;
+                            }
+                            int maxAreaFeet = 0;
+                            float expectedWindowDamage = 0.f;
+                            if (hasHealthDamage)
+                            {
+                                for (const auto& enam : effects.mList)
+                                {
+                                    if (enam.mData.mRange != range || !isHealthDamageMagicEffect(enam.mData.mEffectID))
+                                        continue;
+                                    if (enam.mData.mArea > 0)
+                                    {
+                                        hasArea = true;
+                                        maxAreaFeet = std::max(maxAreaFeet, enam.mData.mArea);
+                                    }
+                                    const ESM::MagicEffect* mgef = store.find(enam.mData.mEffectID);
+                                    const bool hasDur = mgef && !(mgef->mData.mFlags & ESM::MagicEffect::NoDuration);
+                                    const float durSec = hasDur
+                                        ? std::clamp(static_cast<float>(enam.mData.mDuration), 1.f, sBrutalLethalMagicWindow)
+                                        : 1.f;
+                                    const float meanMag = 0.5f
+                                        * static_cast<float>(std::max(0, enam.mData.mMagnMin) + std::max(0, enam.mData.mMagnMax));
+                                    expectedWindowDamage += meanMag * durSec;
+                                }
+                            }
+                            if (hasHealthDamage)
+                            {
+                                auto& targetStats = target.getClass().getCreatureStats(target);
+                                MWBase::Environment::get().getMechanicsManager()->updateMagicEffects(target);
+
+                                bool killedByMagic = targetStats.isDead();
+                                if (!killedByMagic)
+                                {
+                                    const auto compressed
+                                        = compressLethalMagicDamage(target, sBrutalLethalMagicWindow, mCaster);
+                                    if (compressed.mKilled)
+                                    {
+                                        killedByMagic = true;
+                                        explosiveElement = explosiveElement || compressed.mExplosiveElement;
+                                        if (!compressed.mPoisonOnly)
+                                            hasNonPoison = true;
+                                    }
+                                }
+
+                                if (killedByMagic)
+                                {
+                                    MWBase::World* world = MWBase::Environment::get().getWorld();
+                                    const osg::Vec3f targetPos = target.getRefData().getPosition().asVec3();
+                                    const float halfZ = std::max(25.f, world->getHalfExtents(target).z());
+                                    const osg::Vec3f torso = targetPos + osg::Vec3f(0.f, 0.f, halfZ);
+
+                                    osg::Vec3f dir(0.f, 0.f, 0.f);
+                                    if (exploded)
+                                        dir = torso - mHitPosition;
+                                    else if (mImpactDirection.length2() > 1e-4f)
+                                        dir = mImpactDirection;
+                                    else if (!mCaster.isEmpty())
+                                        dir = targetPos - mCaster.getRefData().getPosition().asVec3();
+
+                                    osg::Vec3f planar(dir.x(), dir.y(), 0.f);
+                                    if (planar.normalize() < 1e-3f && !mCaster.isEmpty())
+                                    {
+                                        const osg::Vec3f fromCaster
+                                            = targetPos - mCaster.getRefData().getPosition().asVec3();
+                                        planar = osg::Vec3f(fromCaster.x(), fromCaster.y(), 0.f);
+                                    }
+                                    if (planar.normalize() < 1e-3f)
+                                        planar = osg::Vec3f(0.f, 1.f, 0.f);
+
+                                    osg::Vec3f hitPoint = torso;
+                                    if (exploded)
+                                        hitPoint = torso - planar * 12.f;
+                                    else if (mHitPosition.length2() > 1e-4f
+                                        && (mHitPosition - torso).length2() < 200.f * 200.f)
+                                        hitPoint = mHitPosition;
+
+                                    float aoeFalloff = 1.f;
+                                    if (exploded && maxAreaFeet > 0)
+                                    {
+                                        const float radius
+                                            = std::max(60.f, static_cast<float>(maxAreaFeet) * Constants::UnitsPerFoot);
+                                        const float dist = (torso - mHitPosition).length();
+                                        aoeFalloff = std::clamp(1.f - 0.55f * (dist / radius), 0.45f, 1.f);
+                                    }
+
+                                    const float damageTerm
+                                        = std::clamp((expectedWindowDamage - 10.f) / 90.f, 0.f, 1.30f);
+                                    const float areaTerm
+                                        = std::clamp(static_cast<float>(maxAreaFeet) / 25.f, 0.f, 1.0f);
+                                    float power
+                                        = std::clamp(0.70f * damageTerm + 0.30f * areaTerm, 0.f, 1.25f) * aoeFalloff;
+                                    if (mDeferLethalToWeaponHit)
+                                        power = std::min(power, 0.15f);
+
+                                    float horiz = 80.f + 170.f * power;
+                                    float lift = 22.f + 65.f * power;
+                                    if (explosiveElement || hasArea)
+                                    {
+                                        horiz = 95.f + 305.f * power;
+                                        lift = 25.f + 140.f * power;
+                                    }
+                                    else if (!hasNonPoison)
+                                    {
+                                        horiz = 55.f + 55.f * std::min(power, 1.f);
+                                        lift = 15.f;
+                                    }
+
+                                    const osg::Vec3f velocity = planar * horiz + osg::Vec3f(0.f, 0.f, lift);
+                                    startMagicLethalRagdoll(target, velocity, hitPoint);
+                                }
+                            }
+                        }
+                    }
                 }
                 else
                 {

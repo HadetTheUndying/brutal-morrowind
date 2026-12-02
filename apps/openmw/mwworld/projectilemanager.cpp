@@ -1212,6 +1212,7 @@ namespace MWWorld
 
             MWMechanics::CastSpell cast(caster, target);
             cast.mHitPosition = !active ? Misc::Convert::makeOsgVec3f(projectile->getHitPosition()) : pos;
+            cast.mImpactDirection = magicBoltState.mNode->getAttitude() * osg::Vec3f(0.f, 1.f, 0.f);
             cast.mId = magicBoltState.mSpellId;
             cast.mSourceName = magicBoltState.mSourceName;
             cast.mItem = magicBoltState.mItem;

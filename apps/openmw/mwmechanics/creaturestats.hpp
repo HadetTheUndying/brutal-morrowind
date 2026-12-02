@@ -177,6 +177,13 @@ namespace MWMechanics
         double mBrutalFleeUntil = 0.0;
         // The player's lethal blow, consumed by the physical death handoff.
         osg::Vec3f mBrutalPlayerDeathPush;
+        // Transient on-strike magic lethal handoff: holds instant enchantment kills
+        // for one tick so the matching HitAction owns ragdoll impulse & dismemberment.
+        bool mBrutalDeferOnStrikeLethal = false;
+        bool mBrutalDeferredOnStrikeKill = false;
+        int mBrutalDeferredOnStrikeTicks = 0;
+        float mBrutalDeferredOnStrikeHealth = 0.f;
+        MWWorld::SafePtr mBrutalDeferredOnStrikeAttacker;
         // Transient adaptive defence: pressure is observed from actual fast contacts,
         // not the player's input; none of these decisions survives a saved game.
         int mBrutalFastPressure = 0;

@@ -908,13 +908,15 @@ namespace
         RemoveCallbackVisitor()
             : RemoveVisitor()
             , mHasMagicEffects(false)
+            , mFinishFreshOnRagdoll(false)
         {
         }
 
-        RemoveCallbackVisitor(std::string_view effectId)
+        RemoveCallbackVisitor(std::string_view effectId, bool finishFreshOnRagdoll = false)
             : RemoveVisitor()
             , mHasMagicEffects(false)
             , mEffectId(effectId)
+            , mFinishFreshOnRagdoll(finishFreshOnRagdoll)
         {
         }
 
@@ -930,7 +932,21 @@ namespace
                 MWRender::UpdateVfxCallback* vfxCallback = dynamic_cast<MWRender::UpdateVfxCallback*>(callback);
                 if (vfxCallback)
                 {
-                    bool toRemove = mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId;
+                    bool toRemove = mEffectId == "";
+                    if (!toRemove && vfxCallback->mParams.mEffectId == mEffectId)
+                    {
+                        if (vfxCallback->mParams.mLoop)
+                        {
+                            // Ragdoll death completes on the next frame instead of playing a
+                            // ~1.5s death clip, so ActiveSpells::clear() removes hit VFX ~15ms
+                            // after impact. Let a freshly started hit VFX finish one cycle.
+                            if (mFinishFreshOnRagdoll && !vfxCallback->mHasLooped)
+                                vfxCallback->mParams.mLoop = false;
+                            else
+                                toRemove = true;
+                        }
+                        // Non-looping hit bursts finish naturally via RemoveFinishedCallbackVisitor.
+                    }
                     if (toRemove)
                         mToRemove.emplace_back(group.asNode(), group.getParent(0));
                     else
@@ -945,6 +961,7 @@ namespace
 
     private:
         std::string_view mEffectId;
+        bool mFinishFreshOnRagdoll;
     };
 
     class FindVfxCallbacksVisitor : public osg::NodeVisitor
@@ -1112,8 +1129,53 @@ namespace MWRender
         std::map<std::weak_ptr<float>, float, std::owner_less<std::weak_ptr<float>>> mDaggerClockStarts;
     };
 
+    namespace
+    {
+        std::optional<osg::Vec3f> computeNodePosInAncestor(osg::Node* node, osg::Node* ancestor)
+        {
+            if (!node || !ancestor)
+                return std::nullopt;
+            osg::NodePathList paths = node->getParentalNodePaths(ancestor);
+            for (osg::NodePath& path : paths)
+            {
+                if (path.empty() || path.front() != ancestor)
+                    continue;
+                path.erase(path.begin());
+                return osg::Vec3f(osg::computeLocalToWorld(path).getTrans());
+            }
+            return std::nullopt;
+        }
+    }
+
     void UpdateVfxCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
     {
+        if (!mFinished && mParams.mTrackRagdollTorso)
+        {
+            if (auto* pat = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(node))
+            {
+                if (mParams.mRagdollActive && *mParams.mRagdollActive)
+                {
+                    osg::ref_ptr<osg::Node> bone;
+                    osg::ref_ptr<osg::Group> root;
+                    if (mParams.mRagdollTrackBone.lock(bone) && mParams.mInsertRoot.lock(root))
+                    {
+                        if (auto torsoLocal = computeNodePosInAncestor(bone.get(), root.get()))
+                        {
+                            osg::Vec3f offset = *torsoLocal - mParams.mStandingTrackLocal;
+                            // Keep hit VFX (authored around z=75..92) resting on top of a fallen
+                            // corpse (~z=25..42 above floor) instead of clipping below the ground.
+                            offset.z() = std::clamp(offset.z(), -50.f, 80.f);
+                            pat->setPosition(mParams.mBaseOffset + offset);
+                        }
+                    }
+                }
+                else
+                {
+                    pat->setPosition(mParams.mBaseOffset);
+                }
+            }
+        }
+
         traverse(node, nv);
 
         if (mFinished)
@@ -1134,6 +1196,7 @@ namespace MWRender
         {
             if (mParams.mLoop)
             {
+                mHasLooped = true;
                 // Start from the beginning again; carry over the remainder
                 // Not sure if this is actually needed, the controller function might already handle loops
                 float remainder = mParams.mAnimTime->getTime() - mParams.mMaxControllerLength;
@@ -2036,6 +2099,7 @@ namespace MWRender
         for (const auto& [name, node] : getNodeMap())
             mRagdollLocalPose.emplace_back(node, node->getMatrix());
         mRagdollPose = true;
+        *mRagdollActive = true;
         stopAllAnimations();
         setActive(mRequestedActive);
     }
@@ -2058,6 +2122,7 @@ namespace MWRender
             node->setMatrix(local);
         mRagdollLocalPose.clear();
         mRagdollPose = false;
+        *mRagdollActive = false;
         // RagdollRecovery owns the transition out of the physical pose; discard stale pre-ragdoll
         // blend state so smooth animation transitions do not blend through a standing idle frame.
         mAnimBlendControllers.clear();
@@ -3423,6 +3488,45 @@ namespace MWRender
         params.mLoop = loop;
         params.mEffectId = effectId;
         params.mBoneName = bonename;
+        params.mBaseOffset = trans->getPosition();
+        if (bonename.empty() && mPtr.getClass().isActor())
+        {
+            const NodeMap& nodes = getNodeMap();
+            osg::Node* trackBone = nullptr;
+            for (const char* candidate : { "bip01 spine1", "bip01 spine", "bip01 pelvis" })
+            {
+                if (auto found = nodes.find(candidate); found != nodes.end())
+                {
+                    trackBone = found->second.get();
+                    break;
+                }
+            }
+            if (trackBone)
+            {
+                params.mInsertRoot = mInsert;
+                params.mRagdollTrackBone = trackBone;
+                params.mRagdollActive = mRagdollActive;
+                params.mTrackRagdollTorso = true;
+                if (!mRagdollPose)
+                {
+                    if (auto standing = computeNodePosInAncestor(trackBone, mInsert.get()))
+                        params.mStandingTrackLocal = *standing;
+                    else
+                        params.mTrackRagdollTorso = false;
+                }
+                else
+                {
+                    const float halfZ = std::max(25.f, MWBase::Environment::get().getWorld()->getHalfExtents(mPtr).z());
+                    params.mStandingTrackLocal = osg::Vec3f(0.f, 0.f, halfZ * 1.25f);
+                    if (auto current = computeNodePosInAncestor(trackBone, mInsert.get()))
+                    {
+                        osg::Vec3f offset = *current - params.mStandingTrackLocal;
+                        offset.z() = std::clamp(offset.z(), -50.f, 80.f);
+                        trans->setPosition(params.mBaseOffset + offset);
+                    }
+                }
+            }
+        }
         params.mAnimTime = std::make_shared<EffectAnimationTime>();
         trans->addUpdateCallback(new UpdateVfxCallback(params));
 
@@ -3438,7 +3542,7 @@ namespace MWRender
 
     void Animation::removeEffect(std::string_view effectId)
     {
-        RemoveCallbackVisitor visitor(effectId);
+        RemoveCallbackVisitor visitor(effectId, mRagdollPose);
         mInsert->accept(visitor);
         visitor.remove();
         mHasMagicEffects = visitor.mHasMagicEffects;
