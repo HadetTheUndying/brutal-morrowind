@@ -1599,6 +1599,15 @@ namespace MWLua
             }
 
             const auto attackId = options.get_or<uint64_t>("brutalAttackId", 0);
+            const bool headHit = options.get_or("brutalHeadHit", false);
+            const bool waistHit = options.get_or("brutalWaistHit", false);
+            const bool legHit = options.get_or("brutalLegHit", false);
+            const bool legsAllowed = options.get_or("brutalLegsAllowed", false);
+            const bool slideAttack = options.get_or("brutalSlideAttack", false);
+            const int closestArm = options.get_or("brutalClosestArm", 0);
+            const bool cutCandidate = (kind == "slash"
+                    && (headHit || waistHit || (slideAttack && !legHit) || (legHit && legsAllowed)))
+                || (kind == "chop" && (closestArm == 4 || closestArm == 8));
             LuaUtil::BinaryData receiptAttack;
             if (attackId != 0 && physical)
             {
@@ -1626,6 +1635,7 @@ namespace MWLua
                     ordinaryKick = options.get_or("brutalKick", false) && !options.get_or("brutalSuperKick", false)
                         && !options.get_or("brutalSlide", false),
                     attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false),
+                    cutCandidate,
                     specialMelee = options.get_or("brutalKick", false)
                         || options.get<sol::optional<std::string>>("brutalBash").has_value(),
                     physical,
@@ -1704,12 +1714,38 @@ namespace MWLua
                         try
                         {
                             auto world = MWBase::Environment::get().getWorld();
-                            // A lethal boot enters the same mass-scaled contact
-                            // profile as a ledge kick, before a death clip advances.
-                            // Generic weapon hits retain their enhanced point impulse.
-                            const bool kickApplied = ordinaryKick && lethalPoint
-                                && world->startNpcRagdoll(target, *lethalVelocity, lethalPoint);
-                            if (!kickApplied && Settings::game().mRagdollEnhancement && lethalPoint)
+                            // Lethal kicks, ordinary charged melee strikes, and non-severing
+                            // adrenaline melee finishers enter the mass-scaled contact profile so
+                            // heavy directional swings deliver full body momentum without joint tear.
+                            // Cut-eligible adrenaline finishers retain their single-point pre-cut
+                            // impulse before decapitation/bisection/limb-severing launches fragments.
+                            const bool poweredNonCutMelee = sourceType == MWMechanics::DamageSourceType::Melee
+                                && powered && !specialMelee && !brutalSlide
+                                && !(Settings::game().mBrutalDismemberment && cutCandidate);
+                            const bool chargedMelee = sourceType == MWMechanics::DamageSourceType::Melee
+                                && ((charged && !powered && !weak && !specialMelee && !brutalSlide)
+                                    || poweredNonCutMelee);
+                            bool skipFreshPushRagdoll = false;
+                            if (chargedMelee && lethalPoint)
+                            {
+                                const auto dynamics = world->getNpcRagdollDynamics(target);
+                                // brutalComboHit's synchronous applyNpcKick can already start a
+                                // ledge/knockdown ragdoll on this same frame; avoid stacking twice.
+                                if (dynamics.size() > 7 && dynamics[7].x() != 0.f && dynamics[7].y() < 0.05f)
+                                    skipFreshPushRagdoll = true;
+                            }
+                            osg::Vec3f launchVelocity = *lethalVelocity;
+                            if (poweredNonCutMelee)
+                            {
+                                osg::Vec3f horiz(launchVelocity.x(), launchVelocity.y(), 0.f);
+                                const float hlen = horiz.length();
+                                if (hlen > 395.f)
+                                    horiz *= 395.f / hlen;
+                                launchVelocity = horiz + osg::Vec3f(0.f, 0.f, std::max(launchVelocity.z(), 105.f));
+                            }
+                            const bool kickApplied = (ordinaryKick || (chargedMelee && !skipFreshPushRagdoll))
+                                && lethalPoint && world->startNpcRagdoll(target, launchVelocity, lethalPoint);
+                            if (!kickApplied && !skipFreshPushRagdoll && Settings::game().mRagdollEnhancement && lethalPoint)
                             {
                                 // The hit owns one primary point impulse. Starting
                                 // with zero kick avoids stacking the old launch.
@@ -1720,7 +1756,7 @@ namespace MWLua
                                     world->applyNpcRagdollImpact(target, std::numeric_limits<std::size_t>::max(),
                                         *lethalPoint, *lethalVelocity * 15.f, attackId);
                             }
-                            else if (!kickApplied) world->startNpcRagdoll(target, *lethalVelocity);
+                            else if (!kickApplied && !skipFreshPushRagdoll) world->startNpcRagdoll(target, *lethalVelocity);
                         }
                         catch (const std::exception& error)
                         {

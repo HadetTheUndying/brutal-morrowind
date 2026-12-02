@@ -11,6 +11,27 @@ local C = require('scripts.brutal_morrowind.config')
 local wasAlive, lastDirection, hitAge, hitStrength = nil, nil, 10, 0
 local poweredHit = false
 local authoredVelocity
+local W = types.Weapon.TYPE
+local HEAVY_TWO_HAND = {
+    [W.LongBladeTwoHand] = true,
+    [W.AxeTwoHand] = true,
+    [W.BluntTwoClose] = true,
+    [W.SpearTwoWide] = true,
+}
+local DIAGONAL_CHOP = {
+    [W.LongBladeOneHand] = true,
+    [W.LongBladeTwoHand] = true,
+    [W.AxeOneHand] = true,
+    [W.AxeTwoHand] = true,
+    [W.BluntOneHand] = true,
+    [W.BluntTwoClose] = true,
+}
+local function planar(v)
+    if not v then return nil end
+    local p = util.vector3(v.x, v.y, 0)
+    local len = p:length()
+    return len > 1e-3 and (p / len) or nil
+end
 local function deathVelocity()
     if authoredVelocity and hitAge < 3 then return authoredVelocity end
     if lastDirection and hitAge < 3 then
@@ -25,20 +46,64 @@ I.Combat.addOnHitHandler(function(attack)
         and (((attack.damage or {}).health or 0) > 0 or attack.brutalOnStrikeMagic)
         and attack.attacker and attack.attacker:isValid() then
         authoredVelocity = nil
+        local fwd = planar(self.position - attack.attacker.position)
+            or (attack.attacker ~= self and planar(attack.attacker.rotation * util.vector3(0, 1, 0)))
+            or nil
+        local actorRight = planar(attack.attacker.rotation * util.vector3(1, 0, 0))
+            or (fwd and util.vector3(fwd.y, -fwd.x, 0)) or util.vector3(1, 0, 0)
+        local side = attack.brutalImpactDirection and planar(attack.brutalImpactDirection) or nil
         if attack.brutalKick and not attack.brutalSlide and not attack.brutalSuperKick
             and attack.brutalRagdollVelocity then
             authoredVelocity = attack.brutalRagdollVelocity
+            hitAge = 0
         elseif attack.brutalPowered and attack.brutalImpactDirection then
             -- The event snapshots the imported player's one-handed slash direction.
             -- Start the lethal pose in that direction, without an earlier forward/up shove.
             authoredVelocity = attack.brutalImpactDirection * (250 * 1.84265547703229)
             hitAge = 0
+        elseif fwd and attack.sourceType == 'melee' and attack.brutalPowered then
+            local weaponKind = (attack.weapon and attack.weapon:isValid()
+                and types.Weapon.objectIsInstance(attack.weapon))
+                and types.Weapon.record(attack.weapon).type or nil
+            local classicFp = types.Actor.getBrutalOption
+                and types.Actor.getBrutalOption('classicFirstPerson') == true
+            local dir = fwd
+            if attack.brutalAttackType == 'chop' and not attack.brutalFallStrike
+                and weaponKind and DIAGONAL_CHOP[weaponKind] and not classicFp then
+                dir = planar(fwd * 0.82 - actorRight * 0.57) or fwd
+            end
+            authoredVelocity = dir * 395 + util.vector3(0, 0, 110)
+            hitAge = 0
+        elseif fwd and attack.sourceType == 'melee' and attack.brutalCharged
+            and not attack.brutalPowered and not attack.brutalWeak then
+            local weaponKind = (attack.weapon and attack.weapon:isValid()
+                and types.Weapon.objectIsInstance(attack.weapon))
+                and types.Weapon.record(attack.weapon).type or nil
+            local classicFp = types.Actor.getBrutalOption
+                and types.Actor.getBrutalOption('classicFirstPerson') == true
+            local dir = fwd
+            if attack.brutalRushStrike and side then
+                dir = planar(fwd * 0.74 + side * 0.67) or fwd
+            elseif attack.brutalAttackType == 'slash' and side then
+                dir = planar(side * 0.92 + fwd * 0.38) or side
+            elseif attack.brutalAttackType == 'chop' and not attack.brutalFallStrike
+                and weaponKind and DIAGONAL_CHOP[weaponKind] and not classicFp then
+                dir = planar(fwd * 0.82 - actorRight * 0.57) or fwd
+            end
+            local speed, lift = 265, 85
+            if weaponKind and HEAVY_TWO_HAND[weaponKind] then
+                speed, lift = 310, 95
+            elseif weaponKind == W.ShortBladeOneHand or not weaponKind then
+                speed, lift = 220, 75
+            end
+            authoredVelocity = dir * speed + util.vector3(0, 0, lift)
+            hitAge = 0
         end
-        local direction = self.position-attack.attacker.position
-        direction = util.vector3(direction.x,direction.y,0)
-        if direction:length()>0.1 then
-            lastDirection, hitAge = direction:normalize(), 0
-            hitStrength = math.max(0,math.min(1,attack.strength or 0))
+        if fwd then
+            lastDirection = (attack.sourceType == 'melee' and not attack.brutalPowered and side
+                and planar(fwd * 0.55 + side * 0.83)) or fwd
+            hitAge = 0
+            hitStrength = math.max(0, math.min(1, attack.strength or 0))
             poweredHit = attack.brutalPowered == true
         end
         if not types.Player.objectIsInstance(self) then

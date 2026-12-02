@@ -567,7 +567,7 @@ namespace MWMechanics
         bool brutalBounce();
         void updateBrutalWallSweep();
         void brutalGuardAttack();
-        void brutalComboHit(float ratio, float push, bool falling);
+        void brutalComboHit(float ratio, float push, bool falling, bool slashRight = false);
         bool isBrutalComboActive() const { return mBrutalCombo != BrutalCombo::None; }
         bool isBrutalShieldBlocking() const { return mBrutalBlock != BrutalBlock::None; }
 

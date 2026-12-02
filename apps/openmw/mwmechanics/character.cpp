@@ -1618,7 +1618,7 @@ namespace MWMechanics
                 // The second dagger delivers the rush's second stroke when there is one.
                 auto& offhand = mPtr.getClass().getCreatureStats(mPtr).mBrutalOffhandStrike;
                 offhand = hasBrutalOffhandDagger();
-                brutalComboHit(1.f, brutalComboPush(1.5f), false);
+                brutalComboHit(1.f, brutalComboPush(1.5f), false, true);
                 offhand = false;
             }
             else if (action == "hit")
@@ -6764,7 +6764,7 @@ namespace MWMechanics
         mBrutalRushPushes = 0;
     }
 
-    void CharacterController::brutalComboHit(float ratio, float push, bool falling)
+    void CharacterController::brutalComboHit(float ratio, float push, bool falling, bool slashRight)
     {
         const MWWorld::Class& cls = mPtr.getClass();
         CreatureStats& stats = cls.getCreatureStats(mPtr);
@@ -6775,7 +6775,9 @@ namespace MWMechanics
         // The falling attack strikes down (impactdir Z -1); the rush's two diagonal strokes
         // (impactdir X1 Y-1, X1 Y1) cover both the horizontal and the vertical swing area.
         mAttackType = falling ? "chop" : "any";
-        stats.mBrutalSlashRight = false;
+        stats.mBrutalSlashRight = !falling && slashRight;
+        stats.mBrutalRushStrike = !falling;
+        stats.mBrutalFallStrike = falling;
         stats.mBrutalSlideAttack = false;
         mAttackStrength = 1.f;
         stats.mBrutalComboMultiplier = ratio;
@@ -6785,6 +6787,9 @@ namespace MWMechanics
             && updateCarriedLeftVisible(mWeaponType);
         applyMeleeImpact(falling ? ESM::Weapon::AT_Chop : ESM::Weapon::AT_Slash);
         stats.mBrutalShieldRush = false;
+        stats.mBrutalRushStrike = false;
+        stats.mBrutalFallStrike = false;
+        stats.mBrutalSlashRight = false;
         stats.mBrutalComboMultiplier = 1.f;
         const MWWorld::Ptr victim = mAttackVictim;
         const bool success = mAttackSuccess;

@@ -134,6 +134,8 @@ namespace MWMechanics
         bool mBrutalFastStrike = false; // The current native melee hit is a chain click: no finisher, less adrenaline.
         float mBrutalComboMultiplier = 1.f; // Damage ratio of the combo strike being delivered.
         bool mBrutalShieldRush = false; // Snapshot onHit before leaving the rush hit key.
+        bool mBrutalRushStrike = false; // Transient snapshot during brutal_rush melee hit resolution.
+        bool mBrutalFallStrike = false; // Transient snapshot during brutal_fallattack melee hit resolution.
         bool mBrutalSlashRight = false; // Latched source _R direction of the ordinary player slash.
         bool mBrutalSlideAttack = false; // This hand slash began during a slide; retained through its hit/end.
         bool mBrutalSlideRequested = false;

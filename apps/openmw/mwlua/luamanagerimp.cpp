@@ -818,6 +818,10 @@ namespace MWLua
                 && attacker.getClass().getCreatureStats(attacker).mBrutalFastStrike;
             data["brutalShieldRush"] = !attacker.isEmpty() && attacker.getClass().isActor()
                 && attacker.getClass().getCreatureStats(attacker).mBrutalShieldRush;
+            data["brutalRushStrike"] = !attacker.isEmpty() && attacker.getClass().isActor()
+                && attacker.getClass().getCreatureStats(attacker).mBrutalRushStrike;
+            data["brutalFallStrike"] = !attacker.isEmpty() && attacker.getClass().isActor()
+                && attacker.getClass().getCreatureStats(attacker).mBrutalFallStrike;
             data["brutalSlashRight"] = !attacker.isEmpty() && attacker.getClass().isActor()
                 && attacker.getClass().getCreatureStats(attacker).mBrutalSlashRight;
             data["brutalSlideAttack"] = sourceType == MWMechanics::DamageSourceType::Melee
