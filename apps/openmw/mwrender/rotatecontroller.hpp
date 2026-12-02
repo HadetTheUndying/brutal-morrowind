@@ -46,7 +46,7 @@ namespace MWRender
         // translation or the entire track. Restore before the next animation
         // update, rather than feeding our previous output back into the rig.
         void setTransientPose(bool enabled) { mTransientPose = enabled; }
-        void restoreTransientPose();
+        bool restoreTransientPose();
 
         /// Dynamic pivot in relativeTo space, evaluated during update traversal.
         void setPivotProvider(std::function<osg::Vec3f()> provider)

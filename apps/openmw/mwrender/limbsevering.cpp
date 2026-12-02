@@ -337,8 +337,8 @@ namespace MWRender
                     if (outT)
                         outT->dirty();
                     buffer->dirtyBound();
+                    lastTraversal = frame;
                 }
-                lastTraversal = frame;
             }
             buffer->accept(visitor);
         }

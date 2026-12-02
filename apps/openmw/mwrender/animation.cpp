@@ -2079,6 +2079,8 @@ namespace MWRender
             // Preserve progress and spend only additional transition time. Repeated
             // group resets cannot extend one recovery by more than its budget.
             const float remainingFraction = 1.f - progress;
+            if (remainingFraction <= 1e-3f)
+                return;
             const float shortfall = .12f - duration * remainingFraction;
             if (shortfall <= 1e-6f)
                 return; // A reset with no time advance must not spend rounding noise.

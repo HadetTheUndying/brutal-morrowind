@@ -3004,11 +3004,13 @@ namespace MWMechanics
             resetBrutalFastContinuation();
         bool sliding = mPtr == getPlayer()
             && mPtr.getClass().getCreatureStats(mPtr).mBrutalSlidePhase != 0;
-        if (sliding)
+        if (sliding && mPtr.getClass().hasInventoryStore(mPtr))
         {
             int currentType = ESM::Weapon::None;
-            const auto current = getActiveWeapon(mPtr, &currentType);
-            const auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
+            auto& inventory = mPtr.getClass().getInventoryStore(mPtr);
+            auto current = getActiveWeapon(mPtr, &currentType);
+            if (inputStats.getDrawState() == DrawState::Spell)
+                current = inventory.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
             const MWWorld::Ptr currentWeapon = current == inventory.end() ? MWWorld::Ptr() : *current;
             // A hotkey can change the equipped item before the controller's
             // weapon cache. End the old slide before Lua can assign its foot
@@ -4777,10 +4779,11 @@ namespace MWMechanics
                             const auto half = world->getHalfExtents(mPtr);
                             const auto foot = position.asVec3()
                                 + step * (travel + std::min(half.x(), half.y()) * .75f + 4.f);
-                            const auto floor = world->getRayCasting()->castRay(foot + osg::Z_AXIS * 24.f,
+                            const auto floor = world->getRayCasting()->castRay(
+                                foot + osg::Z_AXIS * std::max(24.f, half.z() * 0.75f),
                                 foot - osg::Z_AXIS * 48.f, sFinisherGround);
                             if (!floor.mHit || floor.mHitNormal.z() < .5f
-                                || world->isUnderwater(mPtr.getCell(), floor.mHitPos + osg::Z_AXIS))
+                                || world->isUnderwater(mPtr.getCell(), floor.mHitPos + osg::Z_AXIS * half.z()))
                                 delta = {};
                         }
                         movement.x() = delta.x() / duration;

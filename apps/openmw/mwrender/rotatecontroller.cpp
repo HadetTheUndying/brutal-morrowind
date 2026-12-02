@@ -27,12 +27,17 @@ namespace MWRender
         mOffset = offset;
     }
 
-    void RotateController::restoreTransientPose()
+    bool RotateController::restoreTransientPose()
     {
+        bool restored = false;
         osg::ref_ptr<osg::MatrixTransform> node;
         if (mSourceNode.lock(node))
+        {
             node->setMatrix(mSourceMatrix);
+            restored = true;
+        }
         mSourceNode = nullptr;
+        return restored;
     }
 
     void RotateController::operator()(osg::MatrixTransform* node, osg::NodeVisitor* nv)

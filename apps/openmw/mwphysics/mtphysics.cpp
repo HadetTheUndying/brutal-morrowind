@@ -918,6 +918,7 @@ namespace MWPhysics
     {
         if (bodies.empty())
             return;
+        btVector3 anchor = safeAnchor;
         const auto clearPlane = [&](const btVector3& planePoint, const btVector3& normal) {
             btScalar minimum = BT_LARGE_FLOAT;
             for (const auto* body : bodies)
@@ -942,7 +943,34 @@ namespace MWPhysics
             // CCD spheres only protect the center's trajectory: an extended
             // calf/forearm capsule can still penetrate a wall by its full length.
             // Clear the real shapes together, keeping all joint/skin offsets.
-            const btVector3 shift = normal * std::max(btScalar(0), btScalar(2) - minimum);
+            const btScalar distance = std::max(btScalar(0), btScalar(2) - minimum);
+            if (distance <= btScalar(1e-4))
+                return;
+            // Do not shove already-clear parts through an opposing wall in a
+            // narrow corridor or doorway. Clamp travel to safe clearance.
+            btScalar allowed = distance;
+            for (const auto* body : bodies)
+            {
+                const btVector3 from = body->getWorldTransform().getOrigin();
+                if ((from - planePoint).dot(normal) <= btScalar(1e-4))
+                    continue;
+                const btVector3 to = from + normal * allowed;
+                if ((to - from).length2() <= btScalar(1e-8))
+                    break;
+                StaticWorldRay path(from, to);
+                mCollisionWorld->rayTest(from, to, path);
+                if (path.hasHit())
+                {
+                    const btScalar radius = std::max(body->getCcdSweptSphereRadius(), btScalar(2));
+                    const btScalar safeTravel = std::max(btScalar(0),
+                        (path.m_hitPointWorld - from).dot(normal) - radius);
+                    allowed = std::min(allowed, safeTravel);
+                    if (allowed <= btScalar(1e-4))
+                        return;
+                }
+            }
+            const btVector3 shift = normal * allowed;
+            anchor += shift;
             for (auto* body : bodies)
             {
                 btTransform t = body->getWorldTransform();
@@ -982,6 +1010,11 @@ namespace MWPhysics
             if (!ray.hasHit())
                 continue;
             const btVector3 normal = outwardRayNormal(ray.m_hitNormalWorld, cOrigin - pOrigin);
+            // A finite obstacle (crate, doorframe, pillar, stair riser) can have
+            // a side face whose infinite plane cuts behind the standing actor.
+            // Only shift the full body against planes on the far side of anchor.
+            if ((anchor - ray.m_hitPointWorld).dot(normal) <= btScalar(0))
+                continue;
             clearPlane(ray.m_hitPointWorld, normal);
         }
     }
@@ -1014,6 +1047,8 @@ namespace MWPhysics
         };
         const auto translateIsland = [&](btRigidBody* seed, const btVector3& shift,
                                          const btVector3& planePoint, const btVector3& normal) {
+            if (shift.length2() <= btScalar(1e-8))
+                return;
             const auto island = connectedBodies(seed);
             if (!movableIsland(island))
                 return;

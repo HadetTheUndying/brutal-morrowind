@@ -149,9 +149,11 @@ namespace MWRender
     void NpcAnimation::restoreTransientPose()
     {
         const auto restoreArmPitch = [this] {
+            bool restored = false;
             for (const auto& controller : mFirstPersonArmPitchControllers)
-                if (controller)
-                    controller->restoreTransientPose();
+                if (controller && controller->restoreTransientPose())
+                    restored = true;
+            return restored;
         };
         restoreNpcGuardPose();
         restoreNpcTwoHandGuardPose();
@@ -164,7 +166,8 @@ namespace MWRender
         if (!wipeFitted && mClinchSourcePose.empty() && mSwordWallSourcePose.empty() && mHeldGripSourcePose.empty()
             && mBackstabSourcePose.empty())
         {
-            restoreArmPitch();
+            if (restoreArmPitch() && mSkeleton)
+                mSkeleton->markDirty();
             return;
         }
         for (const auto& [node, source] : mBackstabSourcePose | std::views::reverse)
