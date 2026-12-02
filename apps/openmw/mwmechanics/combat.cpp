@@ -649,7 +649,17 @@ namespace MWMechanics
             spendBrutalBlockStamina(attacker, blocker,
                 attacker.getClass().getCreatureStats(attacker).mBrutalGuardBreakingAttack, timed);
             if (blocker == getPlayer())
+            {
                 blocker.getClass().skillUsageSucceeded(blocker, ESM::Skill::Block, ESM::Skill::Block_Success);
+                if (attacker.getClass().isNpc() && attacker != getPlayer())
+                {
+                    auto& attackerStats = attacker.getClass().getCreatureStats(attacker);
+                    attackerStats.mBrutalBlockedByTarget
+                        = (now - attackerStats.mBrutalLastBlockedByTargetAt <= 10.0)
+                        ? std::min(10, attackerStats.mBrutalBlockedByTarget + 1) : 1;
+                    attackerStats.mBrutalLastBlockedByTargetAt = now;
+                }
+            }
             return true;
         }
     }
@@ -805,7 +815,6 @@ namespace MWMechanics
             if (blockerStats.mBrutalFastPressure == 2)
                 blockerStats.mBrutalGuardReactAt = now + .12;
         }
-        const bool npcGuard = adaptiveNpc && blockerStats.mBrutalNpcGuardRequested && blockerStats.mBrutalBlockRaised;
         bool carriesShield = false;
         if (blocker.getClass().hasInventoryStore(blocker))
         {
@@ -817,6 +826,9 @@ namespace MWMechanics
                 && (getWeaponType(right->get<ESM::Weapon>()->mBase->mData.mType)->mFlags & ESM::WeaponType::TwoHanded);
             carriesShield = left != inventory.end() && left->getType() == ESM::Armor::sRecordId && !handsOccupied;
         }
+        const bool blockAttackBrace = adaptiveNpc && blockerStats.mBrutalBlockAttackBracing && carriesShield;
+        const bool npcGuard = adaptiveNpc
+            && ((blockerStats.mBrutalNpcGuardRequested && blockerStats.mBrutalBlockRaised) || blockAttackBrace);
         const bool playerGuard = blocker == getPlayer() && (Settings::game().mPlayerActiveShieldBlock
             || (!carriesShield && Settings::game().mDarkMessiahSwordParry));
         if (!playerGuard && !npcGuard && !Settings::game().mBrutalMeleeGeometry)
@@ -831,7 +843,7 @@ namespace MWMechanics
             return false;
 
         const bool activeBlock = playerGuard || npcGuard;
-        if (activeBlock && !blockerStats.mBrutalBlockRaised)
+        if (activeBlock && !blockerStats.mBrutalBlockRaised && !blockAttackBrace)
             return false;
 
         if (!npcGuard && !MWBase::Environment::get().getMechanicsManager()->isReadyToBlock(blocker))
@@ -1008,10 +1020,132 @@ namespace MWMechanics
                 blockerStats.setBlock(true);
 
             if (blocker == getPlayer())
+            {
                 blocker.getClass().skillUsageSucceeded(blocker, ESM::Skill::Block, ESM::Skill::Block_Success);
+                if (attacker.getClass().isNpc() && attacker != getPlayer())
+                {
+                    const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                    auto& npcAttackerStats = attacker.getClass().getCreatureStats(attacker);
+                    npcAttackerStats.mBrutalBlockedByTarget
+                        = (now - npcAttackerStats.mBrutalLastBlockedByTargetAt <= 10.0)
+                        ? std::min(10, npcAttackerStats.mBrutalBlockedByTarget + 1) : 1;
+                    npcAttackerStats.mBrutalLastBlockedByTargetAt = now;
+                }
+            }
 
             return true;
         }
+    }
+
+    void applyBrutalNpcGuardBreakerHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& target, bool isBash,
+        const osg::Vec3f& pushDirection)
+    {
+        auto& env = MWBase::Environment::get();
+        auto world = env.getWorld();
+        auto& targetStats = target.getClass().getCreatureStats(target);
+        const bool isPlayer = target == getPlayer();
+        const bool godmode = isPlayer && world->getGodModeState();
+        const double now = world->getTimeManager()->getSimulationTime();
+
+        const bool targetGuarding = isPlayer && targetStats.mBrutalBlockRaised
+            && now >= targetStats.mBrutalGuardBrokenUntil && isInFrontalGuard(attacker, target);
+        bool carriesShield = false;
+        if (target.getClass().hasInventoryStore(target))
+        {
+            const auto& inv = target.getClass().getInventoryStore(target);
+            const auto left = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+            const auto right = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedRight);
+            const bool twoHanded = targetStats.getDrawState() == DrawState::Weapon && right != inv.end()
+                && right->getType() == ESM::Weapon::sRecordId
+                && (getWeaponType(right->get<ESM::Weapon>()->mBase->mData.mType)->mFlags & ESM::WeaponType::TwoHanded);
+            carriesShield = left != inv.end() && left->getType() == ESM::Armor::sRecordId && !twoHanded;
+        }
+        const bool timedShieldBlock = targetGuarding && carriesShield && !targetStats.mBrutalParry
+            && (now - targetStats.mBrutalBlockRaisedAt <= Settings::game().mDarkMessiahParryWindow.get());
+
+        auto spendTargetFatigue = [&](float amount) {
+            if (godmode || amount <= 0.f)
+                return;
+            auto fatigue = targetStats.getFatigue();
+            fatigue.setCurrent(std::max(0.f, fatigue.getCurrent() - amount));
+            targetStats.setFatigue(fatigue);
+        };
+
+        const float fullPushSpeed = isBash ? 440.f : 540.f;
+        const float timedPushSpeed = isBash ? 220.f : 260.f;
+
+        auto sndMgr = env.getSoundManager();
+        if (timedShieldBlock)
+        {
+            // Timed shield block softens bash/kick: absorbs HP damage and avoids guard break,
+            // while still applying moderate stamina cost and a shorter braced pushback (no clinch).
+            if (Settings::game().mBrutalCombatSounds)
+            {
+                if (!sndMgr->playSound3D(target, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f))
+                    sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f);
+            }
+            const float cost = Settings::game().mBrutalStamina
+                ? defenderBlockStaminaCost(target, 1.5f / 9.f)
+                : 15.f;
+            spendTargetFatigue(cost);
+            if (!godmode && targetStats.getFatigue().getCurrent() <= 0.f)
+                openBrutalGuard(target);
+            else
+            {
+                targetStats.mBrutalBlockImpact = true;
+                targetStats.mBrutalPerfectShieldBlock = true;
+            }
+            if (!godmode)
+                world->addActorExternalVelocity(target, pushDirection * timedPushSpeed);
+            target.getClass().skillUsageSucceeded(target, ESM::Skill::Block, ESM::Skill::Block_Success);
+            return;
+        }
+
+        if (targetGuarding)
+        {
+            // Passive held shield block or weapon parry: bash/kick knocks the guard open,
+            // drains heavy stamina, pushes the player back strongly, and deals small HP impact (no clinch).
+            if (Settings::game().mBrutalCombatSounds)
+            {
+                if (isBash)
+                {
+                    if (!sndMgr->playSound3D(target, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f))
+                        sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f);
+                }
+                else
+                    sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Kick Hit"), 1.f, 1.f);
+            }
+            const float cost = Settings::game().mBrutalStamina
+                ? defenderBlockStaminaCost(target, 2.5f / 9.f)
+                : 28.f;
+            spendTargetFatigue(cost);
+            openBrutalGuard(target);
+            if (!godmode)
+            {
+                world->addActorExternalVelocity(target, pushDirection * fullPushSpeed);
+                env.getLuaManager()->onHit(attacker, target, {}, {}, -1, 1.f, isBash ? 7.f : 6.f, true,
+                    getMeleeTorsoPosition(target), true, DamageSourceType::Melee);
+            }
+            return;
+        }
+
+        // Open (unblocked) impact: small HP damage, fatigue shock, and strong physical pushback.
+        if (Settings::game().mBrutalCombatSounds)
+        {
+            if (isBash)
+            {
+                if (!sndMgr->playSound3D(target, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f))
+                    sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Kick Hit"), 1.f, 1.f);
+            }
+            else
+                sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Kick Hit"), 1.f, 1.f);
+        }
+        if (godmode)
+            return;
+        spendTargetFatigue(20.f);
+        world->addActorExternalVelocity(target, pushDirection * fullPushSpeed);
+        env.getLuaManager()->onHit(attacker, target, {}, {}, -1, 1.f, isBash ? 7.f : 6.f, true,
+            getMeleeTorsoPosition(target), true, DamageSourceType::Melee);
     }
 
     bool isNormalWeapon(const MWWorld::Ptr& weapon)

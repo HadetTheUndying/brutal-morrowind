@@ -128,6 +128,22 @@ namespace MWMechanics
     struct WeaponInfo;
     struct MeleeFollowThrough;
 
+    enum class BrutalNpcAction
+    {
+        None,
+        DodgeLeft,
+        DodgeRight,
+        DodgeBackSmall,
+        DodgeBackMedium,
+        DodgeStrikeLeft,
+        DodgeStrikeRight,
+        ShieldBash,
+        MeleeKick,
+        BlockAttack,
+        AttackRight,
+        AttackFast
+    };
+
     class CharacterController : public MWRender::Animation::TextKeyListener
     {
         MWWorld::Ptr mPtr;
@@ -166,6 +182,17 @@ namespace MWMechanics
         MWWorld::SafePtr mBrutalBowKickTarget;
         ESM::RefNum mBrutalBowKickWeapon;
         double mBrutalBowKickReadyAt = 0.;
+        // Dark Messiah Stage 1 NPC melee special moves (dodges without i-frames, dodgestrike,
+        // shield bash, melee kick, block counterattack, attack_right, 2-hit attack_fast).
+        BrutalNpcAction mBrutalNpcAction{ BrutalNpcAction::None };
+        std::string mBrutalNpcActionGroup;
+        MWWorld::SafePtr mBrutalNpcActionTarget;
+        ESM::RefNum mBrutalNpcActionWeapon;
+        ESM::RefNum mBrutalNpcActionShield;
+        bool mBrutalNpcActionHit1Done{ false };
+        bool mBrutalNpcActionHit2Done{ false };
+        bool mBrutalNpcActionBraceEnded{ false };
+        float mBrutalNpcActionPrevTime{ 0.f };
         float mBrutalStepPhase{ 0.f }; // player footstep clock, a fraction of the leg cycle
         int mBrutalStepGait{ 0 }; // BrutalFootsteps::Gait of the last player step
         bool mMovementAnimationHasMovement{ false };
@@ -482,6 +509,16 @@ namespace MWMechanics
         bool isBrutalSprinting() const { return mBrutalSprinting; }
         bool startBrutalBowKick(const MWWorld::Ptr& target);
         bool isBrutalBowKicking() const;
+        bool hasBrutalNpcAction(BrutalNpcAction action) const;
+        bool startBrutalNpcAction(BrutalNpcAction action, const MWWorld::Ptr& target);
+        void cancelBrutalNpcAction();
+        bool isBrutalNpcActionActive() const { return mBrutalNpcAction != BrutalNpcAction::None; }
+        bool isBrutalNpcDodging() const;
+        bool isBrutalNpcDodgeEscapePhase() const;
+        bool isBrutalNpcActionOffensive() const;
+        BrutalNpcAction getBrutalNpcAction() const { return mBrutalNpcAction; }
+        bool isBrutalPlayerKicking() const;
+        bool isBrutalPlayerChargingAttack() const;
         bool canSwordClinch() const;
         bool hasPhysicalDeath() const;
         void playSwordClinch(std::string_view group, float speed = 1.f);
@@ -490,6 +527,10 @@ namespace MWMechanics
 
         void cancelAttackForKick();
         void hitBrutalBowKick();
+        void updateBrutalNpcAction();
+        void handleBrutalNpcActionKey(std::string_view action);
+        void hitBrutalNpcGuardBreaker(bool isBash);
+        void hitBrutalNpcActionStrike(float strength, float extraPush);
         void updateBrutalWounded();
         void updateBrutalPickup();
         bool takeBrutalPickup(const MWWorld::Ptr& item);

@@ -268,7 +268,7 @@ class GuardImporter(Importer):
         self.segment_records.append(dict(clip=base[2].name,duration=float(duration),natural=self.duration(base),loop=loop))
         return times,poses
 
-    def write(self,out,group,segments,textkeys,root_velocity=None,grip_at=None):
+    def write(self,out,group,segments,textkeys,root_velocity=None,grip_at=None,blend_duration=0.2):
         """grip_at: the right fingers open until this time, then close on the item."""
         super().write(out,group,segments,textkeys,root_velocity)
         nif=self.nif;path=out/(group+'.kf');stream=nif.NiStream();stream.load(path)
@@ -287,7 +287,9 @@ class GuardImporter(Importer):
                 ctrl=nif.NiKeyframeController(data=nif.NiKeyframeData(),start_time=0.,stop_time=float(max(row[0] for row in rows)),flags=12)
                 stream.root.extra_datas.append(nif.NiStringExtraData(string_data=name));stream.root.controllers.append(ctrl)
             armed=group.endswith('1h') or group in ('weapononehand','brutal_hit','shield','brutal_weapon_guard',
-                                                    'brutal_npc_bow_kick') or group.startswith(('hit','brutal_clinch'))
+                                                    'brutal_npc_bow_kick') or group.startswith((
+                'hit','brutal_clinch','brutal_npc_dodge','brutal_npc_bash','brutal_npc_kick',
+                'brutal_npc_block_attack','brutal_npc_attack'))
             q=q if armed else matrix_quat(self.nodes[name].rotation)
             keys=[[rows[0][0],*q],[rows[-1][0],*q]]
             if grip_at is not None and name.startswith('Bip01 R'):
@@ -296,7 +298,7 @@ class GuardImporter(Importer):
             ctrl.data.rotations=nif.NiRotData(keys=np.array(keys,np.float32))
             ctrl.data.translations=nif.NiPosData(keys=np.array([[0,*self.nodes[name].translation]],np.float32))
         stream.save(path)
-        yaml="blending_rules:\n  - from: '*'\n    to: '*'\n    easing: linear\n    duration: 0.2\n"
+        yaml=f"blending_rules:\n  - from: '*'\n    to: '*'\n    easing: linear\n    duration: {blend_duration:g}\n"
         for attack in ('chop','slash','thrust'):
             for source,target in [(attack+' start',attack+' max attack')]+[(attack+' max attack',attack+' '+strength+' follow start') for strength in ('small','medium','large')]:
                 yaml+=f"  - from: 'weapononehand:{source}'\n    to: 'weapononehand:{target}'\n    easing: linear\n    duration: 0\n"
@@ -503,6 +505,45 @@ def main():
     impact=[float(e.cycle)*duration for e in i.sequences[name][0].events if e.event==2102]
     if len(impact)!=1:raise ValueError('@bow_kick: expected one impact event')
     i.write(out,'brutal_npc_bow_kick',[(0,t,p)],[(0,'start'),(impact[0],'hit'),(duration,'stop')])
+    # Dark Messiah Stage 1 melee moves: physical dodges (no i-frames), dodge-strikes,
+    # guard-breaking shield bash & melee kick, block counterattack, 4th swing direction
+    # (@attack_right), and 2-hit fast combo (@attack_fast).
+    def event_times(clip_name, event_id, dur):
+        return sorted(float(e.cycle)*dur for e in i.sequences[clip_name][0].events if e.event==event_id)
+    for group,clip in [('brutal_npc_dodge_left','@Dodge_left'),
+                       ('brutal_npc_dodge_right','@Dodge_right'),
+                       ('brutal_npc_dodge_back_small','@Dodge_Backward_Small'),
+                       ('brutal_npc_dodge_back_medium','@Dodge_Backward_Medium')]:
+        t,p=i.segment(i.clip('guard',clip))
+        i.write(out,group,[(0,t,p)],[(0,'start'),(float(t[-1]),'stop')],blend_duration=0.12)
+    for group,clip in [('brutal_npc_dodgestrike_left','@Dodgestrike_Left'),
+                       ('brutal_npc_dodgestrike_right','@Dodgestrike_Right'),
+                       ('brutal_npc_attack_right','@attack_right')]:
+        t,p=i.segment(i.clip('guard',clip));d=float(t[-1])
+        swings=event_times(clip,2152,d);hits=event_times(clip,2102,d)
+        if len(swings)!=1 or len(hits)!=1:raise ValueError(f'{clip}: expected one swing(2152) and one hit(2102)')
+        i.write(out,group,[(0,t,p)],[(0,'start'),(swings[0],'swing'),(hits[0],'hit'),(d,'stop')],
+                blend_duration=0.14 if 'dodgestrike' in group else 0.18)
+    for group,clip in [('brutal_npc_bash','@attack_bash'),('brutal_npc_kick','@attack_kick')]:
+        t,p=i.segment(i.clip('guard',clip));d=float(t[-1])
+        hits=event_times(clip,2102,d)
+        if len(hits)!=1:raise ValueError(f'{clip}: expected one hit(2102)')
+        i.write(out,group,[(0,t,p)],[(0,'start'),(hits[0],'hit'),(d,'stop')],blend_duration=0.14)
+    # @Block_attack: braces behind the shield for the first 14 frames (0.583 s), then lunges into a counter-slash.
+    t,p=i.segment(i.clip('guard','@Block_attack'));d=float(t[-1])
+    swings=event_times('@Block_attack',2152,d);hits=event_times('@Block_attack',2102,d)
+    if len(swings)!=1 or len(hits)!=1:raise ValueError('@Block_attack: expected one swing(2152) and one hit(2102)')
+    guard_end=min(swings[0]-0.05, 14.0/24.0)
+    i.write(out,'brutal_npc_block_attack',[(0,t,p)],
+            [(0,'start'),(guard_end,'guard end'),(swings[0],'swing'),(hits[0],'hit'),(d,'stop')],blend_duration=0.15)
+    # @attack_fast: two-hit combo with swing1(2152), hit1(2102), swing2(2152), hit2(2139).
+    t,p=i.segment(i.clip('guard','@attack_fast'));d=float(t[-1])
+    swings=event_times('@attack_fast',2152,d);hit1=event_times('@attack_fast',2102,d);hit2=event_times('@attack_fast',2139,d)
+    if len(swings)!=2 or len(hit1)!=1 or len(hit2)!=1:
+        raise ValueError('@attack_fast: expected 2 swings(2152), hit1(2102), hit2(2139)')
+    i.write(out,'brutal_npc_attack_fast',[(0,t,p)],
+            [(0,'start'),(swings[0],'swing1'),(hit1[0],'hit1'),(swings[1],'swing2'),(hit2[0],'hit2'),(d,'stop')],
+            blend_duration=0.16)
     # ACT_GRAB_WEAPON: a disarmed guard crouches and takes a weapon from the ground in its right
     # hand. The clip's NPC_Grab_Weapon sound marks the hand's lowest point (0.60 of 1.50 s); the
     # engine moves the world item into the hand at 'pickup contact'.

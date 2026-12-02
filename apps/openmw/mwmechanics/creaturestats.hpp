@@ -198,6 +198,12 @@ namespace MWMechanics
         double mBrutalGuardBrokenUntil = 0.0;
         bool mBrutalGuardBreakingAttack = false; // Latched when the NPC chooses its next attack.
         int mBrutalGuardBlocks = 0;
+        // Dark Messiah NPC Stage 1 adaptive combat counters (transient runtime state).
+        int mBrutalKicksTaken = 0;
+        double mBrutalLastKickTakenAt = -1e9;
+        int mBrutalBlockedByTarget = 0;
+        double mBrutalLastBlockedByTargetAt = -1e9;
+        bool mBrutalBlockAttackBracing = false; // Active shield brace window inside brutal_npc_block_attack.
         BrutalStamina::State mBrutalStamina;
         BrutalHitReaction::State mBrutalHitReaction;
         int mBrutalCounterPhase = 0;

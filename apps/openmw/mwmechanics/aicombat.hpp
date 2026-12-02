@@ -88,6 +88,17 @@ namespace MWMechanics
         float mDmPreventiveTimer = 0.f;
         float mDmTargetGuardTime = 0.f;
         float mDmChargedHold = 0.f;
+        float mDmBlockAttackCooldown = 0.f;
+        float mDmGuardBreakerCooldown = 0.f;
+        float mDmKickDodgeCooldown = 0.f;
+        float mDmTargetAttackHoldTime = 0.f;
+        int mDmLastMove = 0; // 1=chop, 2=slash, 3=thrust, 4=right, 5=fast, 6=bash, 7=kick, 8=block_attack
+        int mDmGuardBlocksAtStart = 0;
+        int mDmGuardBlocksChecked = 0;
+        bool mDmGuardPauseRolled = false;
+        bool mDmSawTargetAttack = false;
+        bool mDmSawTargetKick = false;
+        bool mDmSawTargetCharge = false;
         bool mDmBackstep = false; // owns the timed melee retreat, not a ranged actor's backing up
         BrutalCounter::State mDmCounter;
         MWWorld::SafePtr mDmCounterTarget;
@@ -118,11 +129,11 @@ namespace MWMechanics
         AiCombatStorage();
 
         void startCombatMove(bool isDistantCombat, float distToTarget, float rangeAttack, const MWWorld::Ptr& actor,
-            const MWWorld::Ptr& target);
+            const MWWorld::Ptr& target, const CharacterController& characterController);
         void updateCombatMove(float duration);
         void stopCombatMove();
-        void startAttackIfReady(const MWWorld::Ptr& actor, CharacterController& characterController,
-            const ESM::Weapon* weapon, bool distantCombat, bool canShout);
+        void startAttackIfReady(const MWWorld::Ptr& actor, const MWWorld::Ptr& target,
+            CharacterController& characterController, const ESM::Weapon* weapon, bool distantCombat, bool canShout);
         void updateAttack(const MWWorld::Ptr& actor, CharacterController& characterController);
         void stopAttack();
 

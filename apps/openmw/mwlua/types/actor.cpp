@@ -1638,6 +1638,14 @@ namespace MWLua
                     if (target.isEmpty()) return;
                     auto& stats = target.getClass().getCreatureStats(target);
                     const bool aliveBefore = !stats.isDead();
+                    if ((ordinaryKick || brutalSuperKick) && aliveBefore && target.getClass().isNpc()
+                        && target != MWMechanics::getPlayer() && attackerPtr == MWMechanics::getPlayer())
+                    {
+                        const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                        stats.mBrutalKicksTaken = (now - stats.mBrutalLastKickTakenAt <= 20.0)
+                            ? std::min(8, stats.mBrutalKicksTaken + 1) : 1;
+                        stats.mBrutalLastKickTakenAt = now;
+                    }
                     const bool deferredOnStrikeKill = std::exchange(stats.mBrutalDeferredOnStrikeKill, false);
                     stats.mBrutalDeferredOnStrikeTicks = 0;
                     const float deferredOnStrikeHealth = std::exchange(stats.mBrutalDeferredOnStrikeHealth, 0.f);
