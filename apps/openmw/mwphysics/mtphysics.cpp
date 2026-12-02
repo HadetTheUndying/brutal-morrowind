@@ -230,12 +230,25 @@ namespace
                     {
                         auto& moving = frameData.mLocomotionVelocity;
                         const float speed = std::hypot(moving.x(), moving.y());
-                        const float target = std::min(speed * MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier,
-                            MWPhysics::PlayerKinetics::SprintSpeed * MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier);
-                        if (speed > 0.f && target > speed)
+                        const float mult = frameData.mIsPlayer
+                            ? actor->getPtr().getClass().getCreatureStats(actor->getPtr()).mBrutalSlideEntryMultiplier
+                            : MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier;
+                        const float target = std::min(speed * mult,
+                            MWPhysics::PlayerKinetics::SprintSpeed * mult);
+                        if (speed > 0.f && (mult < 1.f || target > speed))
                         {
                             moving.x() *= target / speed;
                             moving.y() *= target / speed;
+                        }
+                    }
+                    if (frameData.mIsPlayer)
+                    {
+                        auto& stats = actor->getPtr().getClass().getCreatureStats(actor->getPtr());
+                        if (stats.mBrutalSlideBrakeScale < 1.f)
+                        {
+                            const float scale = std::clamp(std::exchange(stats.mBrutalSlideBrakeScale, 1.f), 0.f, 1.f);
+                            frameData.mLocomotionVelocity.x() *= scale;
+                            frameData.mLocomotionVelocity.y() *= scale;
                         }
                     }
                     frameData.mSlideActorContactTime = actor->getSlideActorContactTime();

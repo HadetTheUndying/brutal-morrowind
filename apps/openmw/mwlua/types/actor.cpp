@@ -871,16 +871,16 @@ namespace MWLua
             }, "KineticSlide");
         };
         actor["tripKineticSlideNpc"] = [context](const SelfObject& self, const Object& target,
-                                               Misc::FiniteVec3f value) {
+                                               Misc::FiniteVec3f value, sol::optional<bool> brake) {
             if (self.ptr() != MWMechanics::getPlayer())
                 throw std::runtime_error("tripKineticSlideNpc requires player SELF");
-            if (MWMechanics::isBrutalMeleeExhausted(self.ptr())) return false;
             const osg::Vec3f kick = value;
             if (kick.length2() < 1.f || kick.length2() > 1000.f * 1000.f)
                 throw std::runtime_error("Slide trip velocity must be 1..1000 units/s");
+            const bool stopOnImpact = brake.value_or(false);
             // Queue directly from SELF: an additional global-script relay can
             // leave the standing hull in the way for another low-FPS frame.
-            context.mLuaManager->addAction([sourceObject = Object(self), target, kick] {
+            context.mLuaManager->addAction([sourceObject = Object(self), target, kick, stopOnImpact] {
                 const auto source = sourceObject.ptrOrEmpty(), victim = target.ptrOrEmpty();
                 const auto world = MWBase::Environment::get().getWorld();
                 if (source.isEmpty() || victim.isEmpty() || source != world->getPlayerPtr()
@@ -888,9 +888,11 @@ namespace MWLua
                     || source == victim || !victim.getClass().isActor()
                     || !victim.getRefData().isEnabled() || !victim.getRefData().getBaseNode())
                     return;
-                const auto& stats = source.getClass().getCreatureStats(source);
-                if (stats.isDead() || stats.isParalyzed() || stats.mBrutalSlidePhase == 0
-                    || !stats.mBrutalSlideLow || victim.getClass().getCreatureStats(victim).isDead())
+                auto& stats = source.getClass().getCreatureStats(source);
+                if (stats.isDead() || stats.isParalyzed()
+                    || stats.mBrutalSlidePhase == 0 || stats.mBrutalSlidePhase == 3
+                    || !stats.mBrutalSliding || !stats.mBrutalSlideLow
+                    || victim.getClass().getCreatureStats(victim).isDead())
                     return;
                 const auto sourcePosition = source.getRefData().getPosition().asVec3();
                 const auto targetPosition = victim.getRefData().getPosition().asVec3();
@@ -906,6 +908,11 @@ namespace MWLua
                 // This handoff neither deals damage nor consumes a sword/kick
                 // charge. The existing knockdown owns physics and equipment.
                 world->applyNpcKick(victim, kick, source, true, true);
+                if (stopOnImpact)
+                {
+                    stats.mBrutalSlideImpactStop = true;
+                    stats.mBrutalSlideBrakeScale = std::min(stats.mBrutalSlideBrakeScale, .30f);
+                }
             }, "KineticSlideTrip");
             return true; // Request queued; the action revalidates current contact conditions.
         };

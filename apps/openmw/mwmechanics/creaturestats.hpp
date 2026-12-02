@@ -141,6 +141,9 @@ namespace MWMechanics
         bool mBrutalSlideLow = false; // Keep the low hull through the exit animation.
         bool mBrutalSlideBlocked = false; // Physics cannot safely restore the standing hull.
         bool mBrutalSlideDownhill = false; // Last accepted physics step: supported downhill travel.
+        bool mBrutalSlideImpactStop = false; // Ordinary NPC trip stops the active glide into rising exit.
+        float mBrutalSlideEntryMultiplier = 1.15f; // Initial speed scale on slide entry (< 1 when started low on stamina).
+        float mBrutalSlideBrakeScale = 1.f; // Horizontal velocity retention consumed on the next physics step.
         osg::Vec3f mBrutalSlideGroundNormal;
         osg::Vec3f mBrutalSlideGroundPoint; // Contact plane for the separate visual body; not a movement target.
         int mBrutalSlidePhase = 0; // 0 idle, 1 entering, 2 sliding, 3 rising.

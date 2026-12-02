@@ -283,6 +283,7 @@ namespace MWMechanics
         bool mBrutalFallPreview = false; // Airborne preparation before the quick/heavy decision.
         float mBrutalSlideAge{ 0.f };
         float mBrutalSlideExitAge{ 0.f };
+        float mBrutalSlideExitBlend{ 1.f };
         float mBrutalSlideTravelTime{ 0.f };
         bool mBrutalSlideStopped{ false };
         osg::Vec3f mBrutalSlideTravelStart;

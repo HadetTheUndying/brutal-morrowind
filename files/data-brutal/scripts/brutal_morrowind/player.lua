@@ -142,8 +142,9 @@ end
 
 -- Both a foot strike and slide contact use the same hit and native launch receipt.
 -- Only the slide requests an unconditional ordinary knockdown on level ground.
+-- Slide stamina and exhaustion are enforced up front when entering the slide.
 local function strikeActor(target, direction, slide, chargeStamina)
-    if types.Actor.isAttackExhausted(self) then return false end
+    if not slide and types.Actor.isAttackExhausted(self) then return false end
     if not slide or chargeStamina then payKick(C.kickStaminaNpc) end
     local superKickId
     -- A slide only trips; its adrenaline is reserved for the sword finisher.

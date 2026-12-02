@@ -5340,11 +5340,15 @@ namespace MWMechanics
         auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         stats.mBrutalSlideRequested = stats.mBrutalSliding = stats.mBrutalSlideLow = false;
         stats.mBrutalSlideDownhill = false;
+        stats.mBrutalSlideImpactStop = false;
+        stats.mBrutalSlideEntryMultiplier = MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier;
+        stats.mBrutalSlideBrakeScale = 1.f;
         stats.mBrutalSlideGroundNormal = osg::Vec3f();
         stats.mBrutalSlideGroundPoint = osg::Vec3f();
         stats.mBrutalSlidePhase = 0;
         stats.mBrutalSlideBlend = 0.f;
         mBrutalSlideAge = mBrutalSlideExitAge = mBrutalSlideTravelTime = 0.f;
+        mBrutalSlideExitBlend = 1.f;
         mBrutalSlideStopped = false;
         if (mAnimation)
             mAnimation->disable("brutal_slide");
@@ -5391,9 +5395,26 @@ namespace MWMechanics
             stats.mBrutalSlidePhase = 1;
             stats.mBrutalSliding = stats.mBrutalSlideLow = true;
             stats.mBrutalSlideDownhill = false;
+            stats.mBrutalSlideImpactStop = false;
+            float entryMultiplier = MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier;
+            if (Settings::game().mBrutalStamina && !world->getGodModeState())
+            {
+                const auto fatigue = stats.getFatigue();
+                const float required = fatigue.getBase() * (4.f / 9.f);
+                if (required > 0.f && fatigue.getCurrent() < required)
+                {
+                    const float ratio = std::clamp(fatigue.getCurrent() / required, 0.f, 1.f);
+                    // Low-stamina slide still launches (draining fatigue to 0),
+                    // but loses the entry boost and trims initial momentum lightly.
+                    entryMultiplier = 0.80f + 0.15f * ratio;
+                }
+            }
+            stats.mBrutalSlideEntryMultiplier = entryMultiplier;
+            stats.mBrutalSlideBrakeScale = 1.f;
             stats.mBrutalSlideGroundNormal = osg::Vec3f();
             stats.mBrutalSlideGroundPoint = osg::Vec3f();
             mBrutalSlideAge = mBrutalSlideExitAge = mBrutalSlideTravelTime = 0.f;
+            mBrutalSlideExitBlend = 1.f;
             mBrutalSlideStopped = false;
             mBrutalSlideTravelStart = position;
             playBlendedAnimation(group, brutalSlidePriority(), MWRender::BlendMask_All, false, 1.f,
@@ -5435,10 +5456,11 @@ namespace MWMechanics
                     || mUpperBodyState == UpperBodyState::AttackRelease);
             const bool handContactWindow = mBrutalSlideAge < .95f && !stats.mPowerStrike.token.empty()
                 && stats.mPowerStrike.weapon.ptrOrEmpty() == mWeapon && isBrutalOneHanded(mWeaponType);
+            const bool impactStop = std::exchange(stats.mBrutalSlideImpactStop, false);
             // A front target can stop travel before the held blade lands. Keep
             // that collision in the low pose through the strike. Only supported
             // downhill travel with forward held can extend the ordinary timeout.
-            if ((mBrutalSlideAge >= .95f && !continueDownhill)
+            if (impactStop || (mBrutalSlideAge >= .95f && !continueDownhill)
                 || (mBrutalSlideStopped && !bladePreparing && !handContactWindow) || !world->isOnGround(mPtr))
             {
                 stats.mBrutalSlidePhase = 3;
@@ -5446,6 +5468,7 @@ namespace MWMechanics
                 stats.mBrutalSlideDownhill = false;
                 // The low exit pose still follows fresh accepted ground support.
                 mBrutalSlideExitAge = 0.f;
+                mBrutalSlideExitBlend = stats.mBrutalSlideBlend;
                 mAnimation->disable(group);
                 playBlendedAnimation(group, brutalSlidePriority(), MWRender::BlendMask_All, true, 1.f,
                     "out start", "stop", 0.f, 0);
@@ -5455,7 +5478,7 @@ namespace MWMechanics
         {
             mBrutalSlideExitAge += dt;
             const float target = stats.mBrutalSlideBlocked ? 1.f
-                : std::max(1.f - mBrutalSlideExitAge / .36666667f, 0.f);
+                : std::max(mBrutalSlideExitBlend * (1.f - mBrutalSlideExitAge / .36666667f), 0.f);
             stats.mBrutalSlideBlend = std::max(target, stats.mBrutalSlideBlend - dt / .36666667f);
             if (mBrutalSlideExitAge >= .36666667f && !mAnimation->isPlaying(group))
             {

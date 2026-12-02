@@ -924,8 +924,9 @@ namespace MWMechanics
         DynamicStat<float> fatigue = stats.getFatigue();
         const auto& game = Settings::game();
         const bool player = ptr == getPlayer();
+        const bool sliding = player && stats.mBrutalSlidePhase != 0;
         const bool brutalStamina = player && game.mBrutalEnabled && game.mBrutalStamina;
-        const bool spendingSprintFatigue = sprinting && brutalStamina && game.mKineticPlayerMovement
+        const bool spendingSprintFatigue = sprinting && !sliding && brutalStamina && game.mKineticPlayerMovement
             && !MWBase::Environment::get().getWorld()->getGodModeState();
 
         float recoveryDuration = duration;
@@ -934,8 +935,14 @@ namespace MWMechanics
             const auto actor = mIndex.find(ptr.mRef);
             const bool attacking = !attacksPaused && actor != mIndex.end()
                 && actor->second->getCharacterController().isBrutalMeleeAttackActive();
-            recoveryDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking,
-                MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime(), duration);
+            const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+            recoveryDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking, now, duration);
+            if (sliding)
+            {
+                stats.mBrutalStamina.mRecoveryUntil
+                    = std::max(stats.mBrutalStamina.mRecoveryUntil, now + BrutalStamina::RecoveryDelay);
+                recoveryDuration = 0.f;
+            }
             if (brutalStamina && !MWBase::Environment::get().getWorld()->getGodModeState())
                 BrutalStamina::updateExhaustion(stats.mBrutalStamina, fatigue.getCurrent(), fatigue.getBase());
         }
@@ -960,6 +967,9 @@ namespace MWMechanics
             // Leave exhaustion visible until the sprint input controller selects a new gait.
             return;
         }
+
+        if (sliding)
+            return;
 
         duration = recoveryDuration;
         if (duration <= 0.f)

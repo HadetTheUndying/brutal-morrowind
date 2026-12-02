@@ -583,6 +583,9 @@ namespace MWMechanics
         mBrutalBackstabVictim = mBrutalSilentBackstab = false;
         mBrutalGroundFinisherVictim = false;
         mBrutalRushing = false;
+        mBrutalSlideImpactStop = false;
+        mBrutalSlideEntryMultiplier = 1.15f;
+        mBrutalSlideBrakeScale = 1.f;
         mBrutalBackstabEyeLift = 0.f;
         mPowerStrike = {};
         mLastConsumedPowerStrikeToken.clear();
