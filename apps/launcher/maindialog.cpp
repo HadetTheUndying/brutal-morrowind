@@ -214,20 +214,26 @@ void Launcher::MainDialog::setVersionLabel()
     // Add version information to bottom of the window
     QString revision(QString::fromUtf8(Version::getCommitHash().data(), Version::getCommitHash().size()));
     QString tag(QString::fromUtf8(Version::getTagHash().data(), Version::getTagHash().size()));
+    QString brutalVersion(QString::fromUtf8(Version::getBrutalVersion().data(), Version::getBrutalVersion().size()));
+    QString openmwVersion(QString::fromUtf8(Version::getVersion().data(), Version::getVersion().size()));
 
     versionLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    if (!Version::getVersion().empty() && (revision.isEmpty() || revision == tag))
-        versionLabel->setText(
-            tr("OpenMW %1 release").arg(QString::fromUtf8(Version::getVersion().data(), Version::getVersion().size())));
+    if (!brutalVersion.isEmpty() && (revision.isEmpty() || revision == tag))
+        versionLabel->setText(tr("Brutal Morrowind %1 (OpenMW %2)").arg(brutalVersion, openmwVersion));
+    else if (!brutalVersion.isEmpty())
+        versionLabel->setText(tr("Brutal Morrowind %1 (%2)").arg(brutalVersion, revision.left(10)));
+    else if (!openmwVersion.isEmpty() && (revision.isEmpty() || revision == tag))
+        versionLabel->setText(tr("OpenMW %1 release").arg(openmwVersion));
     else
         versionLabel->setText(tr("OpenMW development (%1)").arg(revision.left(10)));
 
-    // Add the compile date and time
+    // Add the compile date, time, and install directory
     auto compileDate = QLocale(QLocale::C).toDate(QString(__DATE__).simplified(), QLatin1String("MMM d yyyy"));
     auto compileTime = QLocale(QLocale::C).toTime(QString(__TIME__).simplified(), QLatin1String("hh:mm:ss"));
-    versionLabel->setToolTip(tr("Compiled on %1 %2")
+    versionLabel->setToolTip(tr("Compiled on %1 %2\n%3")
                                  .arg(QLocale::system().toString(compileDate, QLocale::LongFormat),
-                                     QLocale::system().toString(compileTime, QLocale::ShortFormat)));
+                                     QLocale::system().toString(compileTime, QLocale::ShortFormat),
+                                     QDir::toNativeSeparators(QCoreApplication::applicationDirPath())));
 }
 
 bool Launcher::MainDialog::setup()

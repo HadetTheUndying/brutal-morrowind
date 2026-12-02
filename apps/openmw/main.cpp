@@ -70,6 +70,7 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
 
     Debug::setupLogging(cfgMgr.getLogPath(), "OpenMW");
     Log(Debug::Info) << Version::getOpenmwVersionDescription();
+    Log(Debug::Info) << "Executable dir: " << cfgMgr.getLocalPath();
 
     Settings::Manager::load(cfgMgr);
 
