@@ -439,6 +439,9 @@ namespace MWWorld
         std::vector<osg::Vec3f> getReleasedEquipmentState(const Ptr& ptr) const override;
         bool applyNpcRagdollImpact(const Ptr& ptr, std::size_t part, const osg::Vec3f& point,
             const osg::Vec3f& impulse, std::uint64_t id) override;
+        bool applyMeleeRagdollHit(const Ptr& attacker, const Ptr& weapon, int attackType,
+            float attackStrength, bool charged, bool weak, bool slashRight,
+            const osg::Vec3f& origin, const osg::Vec3f& forward, float reach) override;
         Ptr kickNpcRagdoll(const osg::Vec3f& origin, const osg::Vec3f& forward, float reach, float minimumDot,
             const osg::Vec3f& velocity, bool& headHit, osg::Vec3f& hitPoint, std::size_t& hitPart) override;
         void applyObjectImpulse(const Ptr& ptr, const osg::Vec3f& impulse, float mass) override;

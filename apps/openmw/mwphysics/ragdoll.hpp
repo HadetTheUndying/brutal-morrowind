@@ -54,6 +54,7 @@ namespace MWPhysics
         void updatePtr(const MWWorld::Ptr& updated);
         MWWorld::Ptr getPtr() const;
         const std::vector<btRigidBody*>& getCollisionBodies() const { return mBodies; }
+        btActionInterface* getStepAction() const { return mRegistered ? mJointFriction.get() : nullptr; }
         std::size_t partCount() const { return mParts.size(); }
         float maxJointError() const;
         std::vector<osg::Vec3f> getDynamics() const;
@@ -88,6 +89,8 @@ namespace MWPhysics
         const osg::Matrixf& getHeadBoneFromBody() const;
         // One bounded momentum change for exactly the struck connected fragment.
         bool applyKick(std::size_t part, const osg::Vec3f& velocity, const osg::Vec3f& point);
+        bool applyCorpseImpulse(std::size_t part, const osg::Vec3f& point,
+            const osg::Vec3f& localDeltaV, const osg::Vec3f& carryDeltaV, bool isMelee);
         int kickCount() const { return mKickCount; }
         std::map<std::string, double> getEnhancementState() const;
         bool applyImpact(std::size_t part, const osg::Vec3f& point, const osg::Vec3f& impulse,

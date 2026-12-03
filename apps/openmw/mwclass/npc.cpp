@@ -663,7 +663,23 @@ namespace MWClass
         if (!followThroughWeapon)
             MWMechanics::applyFatigueLoss(ptr, weapon, attackStrength);
 
-        if (victim.isEmpty() || MWMechanics::isBrutalClinchProtected(victim))
+        if (victim.isEmpty())
+        {
+            if (!groundFinisher && !followThroughWeapon && ptr == MWMechanics::getPlayer()
+                && Settings::game().mBrutalRagdoll)
+            {
+                MWBase::World* world = MWBase::Environment::get().getWorld();
+                const auto [aimOrigin, aimDir] = MWMechanics::getMeleeAim(ptr);
+                const float reach = MWMechanics::getMeleeWeaponReach(ptr, weapon) + world->getHalfExtents(ptr).y();
+                world->applyMeleeRagdollHit(ptr, weapon, type, attackStrength,
+                    MWMechanics::isBrutalChargedAttack(ptr, attackStrength),
+                    MWMechanics::isBrutalWeakMeleeStrike(ptr),
+                    getCreatureStats(ptr).mBrutalSlashRight,
+                    aimOrigin, aimDir, reach);
+            }
+            return;
+        }
+        if (MWMechanics::isBrutalClinchProtected(victim))
             return;
 
         const MWWorld::Class& othercls = victim.getClass();

@@ -1193,6 +1193,15 @@ namespace MWPhysics
         return true;
     }
 
+    bool Ragdoll::applyCorpseImpulse(std::size_t part, const osg::Vec3f& point,
+        const osg::Vec3f& localDeltaV, const osg::Vec3f& carryDeltaV, bool isMelee)
+    {
+        if (!mRegistered || part >= mParts.size()) return false;
+        return mTaskScheduler->applyRagdollCorpseImpulse(mJointFriction.get(), part,
+            Misc::Convert::toBullet(point), Misc::Convert::toBullet(localDeltaV * mKickScale),
+            Misc::Convert::toBullet(carryDeltaV * mKickScale), isMelee);
+    }
+
     bool Ragdoll::startSuperKick(std::uint64_t token, std::uint64_t kickId, const osg::Vec3f& velocity,
         const btCollisionObject* attacker)
     {

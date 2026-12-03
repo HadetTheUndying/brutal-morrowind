@@ -37,6 +37,17 @@ namespace MWPhysics
         bool alreadyApplied = false;
     };
 
+    struct RagdollFootContact
+    {
+        btVector3 position{ 0, 0, 0 };
+        btVector3 velocity{ 0, 0, 0 };
+        btScalar radius = 0;
+        btScalar zMin = 0;
+        btScalar zMax = 0;
+        unsigned ignoredFragmentMask = 0;
+        bool sliding = false;
+    };
+
     class RagdollStepAction : public btActionInterface
     {
     public:
@@ -46,6 +57,9 @@ namespace MWPhysics
         virtual bool impact(const RagdollImpact& event) = 0;
         virtual bool kick(std::size_t part, const btVector3& point, const btVector3& velocity,
             std::uint64_t id) = 0;
+        virtual unsigned footNudge(const RagdollFootContact& contact) = 0;
+        virtual bool corpseImpulse(std::size_t part, const btVector3& point,
+            const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee) = 0;
         virtual void inherit(const RagdollStepAction& previous, btTypedConstraint* removed,
             btCollisionWorld* world = nullptr) = 0;
         virtual std::map<std::string, double> snapshot() const = 0;

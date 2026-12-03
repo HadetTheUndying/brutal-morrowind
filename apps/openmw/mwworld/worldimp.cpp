@@ -2054,6 +2054,14 @@ namespace MWWorld
         const osg::Vec3f& impulse, std::uint64_t id)
     { return mPhysics->applyNpcRagdollImpact(ptr, part, point, impulse, id); }
 
+    bool World::applyMeleeRagdollHit(const Ptr& attacker, const Ptr& weapon, int attackType,
+        float attackStrength, bool charged, bool weak, bool slashRight,
+        const osg::Vec3f& origin, const osg::Vec3f& forward, float reach)
+    {
+        return mPhysics && mPhysics->applyMeleeRagdollHit(attacker, weapon, attackType, attackStrength,
+            charged, weak, slashRight, origin, forward, reach);
+    }
+
     Ptr World::kickNpcRagdoll(const osg::Vec3f& origin, const osg::Vec3f& forward, float reach, float minimumDot,
         const osg::Vec3f& velocity, bool& headHit, osg::Vec3f& hitPoint, std::size_t& hitPart)
     {

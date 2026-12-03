@@ -49,6 +49,7 @@
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/soundmanager.hpp"
 #include "../mwbase/world.hpp"
 
 #include "../mwbase/luamanager.hpp"
@@ -66,6 +67,7 @@
 #include "../mwworld/player.hpp"
 
 #include "../mwrender/bulletdebugdraw.hpp"
+#include "../mwrender/npcanimation.hpp"
 
 #include "../mwworld/class.hpp"
 
@@ -519,6 +521,13 @@ namespace MWPhysics
     void PhysicsSystem::remove(const MWWorld::Ptr& ptr)
     {
         stopNpcRagdoll(ptr);
+        for (auto it = mRagdollFootCooldowns.begin(); it != mRagdollFootCooldowns.end(); )
+        {
+            if (it->first.actor == ptr.mRef || it->first.ragdoll == ptr.mRef)
+                it = mRagdollFootCooldowns.erase(it);
+            else
+                ++it;
+        }
         if (ptr == mHeldObject)
         {
             mHeldObject = {};
@@ -557,6 +566,13 @@ namespace MWPhysics
             mHeldObject = updated;
         if (old.mRef != updated.mRef)
         {
+            for (auto it = mRagdollFootCooldowns.begin(); it != mRagdollFootCooldowns.end(); )
+            {
+                if (it->first.actor == old.mRef || it->first.ragdoll == old.mRef)
+                    it = mRagdollFootCooldowns.erase(it);
+                else
+                    ++it;
+            }
             if (auto source = mSuperKickSources.extract(old.mRef); !source.empty())
             { source.key() = updated.mRef; mSuperKickSources.insert(std::move(source)); }
             if (auto victim = mSuperKickVictims.extract(old.mRef); !victim.empty())
@@ -1037,6 +1053,13 @@ namespace MWPhysics
         }
         mSuperKickSources.erase(ptr.mRef);
         mSuperKickVictims.erase(ptr.mRef);
+        for (auto it = mRagdollFootCooldowns.begin(); it != mRagdollFootCooldowns.end(); )
+        {
+            if (it->first.ragdoll == ptr.mRef)
+                it = mRagdollFootCooldowns.erase(it);
+            else
+                ++it;
+        }
         const auto found = mRagdolls.find(ptr.mRef);
         if (found == mRagdolls.end())
             return;
@@ -1499,6 +1522,187 @@ namespace MWPhysics
         return found != mRagdolls.end() && found->second->applyImpact(part, point, impulse, id);
     }
 
+    bool PhysicsSystem::applyMeleeRagdollHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon,
+        int attackType, float attackStrength, bool charged, bool weak, bool slashRight,
+        const osg::Vec3f& origin, const osg::Vec3f& forward, float reach)
+    {
+        if (!Settings::game().mBrutalRagdoll || mRagdolls.empty() || attacker.isEmpty() || !attacker.isInCell()
+            || !origin.valid() || !forward.valid() || reach <= 1.f)
+            return false;
+
+        osg::Vec3f dir = forward;
+        if (dir.normalize() < 1e-3f)
+            return false;
+        osg::Vec3f right = dir ^ osg::Vec3f(0.f, 0.f, 1.f);
+        if (right.normalize() < 1e-3f)
+        {
+            const float yaw = attacker.getRefData().getPosition().rot[2];
+            right.set(std::cos(yaw), -std::sin(yaw), 0.f);
+        }
+        const osg::Vec3f up = right ^ dir;
+
+        const Actor* attackerActor = getActor(attacker);
+        const btCollisionObject* ignoredAttacker = attackerActor ? attackerActor->getCollisionObject() : nullptr;
+
+        struct CorpseRay final : btCollisionWorld::ClosestRayResultCallback
+        {
+            const btCollisionObject* ignored;
+            CorpseRay(const btVector3& from, const btVector3& to, const btCollisionObject* ign)
+                : ClosestRayResultCallback(from, to), ignored(ign)
+            {
+                m_collisionFilterGroup = CollisionType_Actor | CollisionType_Dynamic;
+                m_collisionFilterMask = CollisionType_World | CollisionType_Door | CollisionType_HeightMap
+                    | CollisionType_Dynamic;
+            }
+            bool needsCollision(btBroadphaseProxy* proxy) const override
+            {
+                return proxy->m_clientObject != ignored && ClosestRayResultCallback::needsCollision(proxy);
+            }
+        };
+
+        // Build a compact attack-shaped 3D ray fan so looking down and swinging
+        // at a lying corpse connects cleanly without hitting corpses while swinging in air.
+        std::vector<osg::Vec3f> rays;
+        rays.reserve(7);
+        rays.push_back(dir);
+        if (attackType == ESM::Weapon::AT_Slash)
+        {
+            for (const float angle : { -0.22f, -0.11f, 0.11f, 0.22f })
+            {
+                osg::Vec3f r = dir + right * angle;
+                r.normalize();
+                rays.push_back(r);
+            }
+            for (const float angle : { -0.10f, 0.10f })
+            {
+                osg::Vec3f r = dir + up * angle;
+                r.normalize();
+                rays.push_back(r);
+            }
+        }
+        else if (attackType == ESM::Weapon::AT_Chop)
+        {
+            for (const float angle : { -0.22f, -0.11f, 0.11f, 0.22f })
+            {
+                osg::Vec3f r = dir + up * angle;
+                r.normalize();
+                rays.push_back(r);
+            }
+            for (const float angle : { -0.09f, 0.09f })
+            {
+                osg::Vec3f r = dir + right * angle;
+                r.normalize();
+                rays.push_back(r);
+            }
+        }
+        else
+        {
+            for (const float angle : { -0.09f, 0.09f })
+            {
+                osg::Vec3f rx = dir + right * angle; rx.normalize(); rays.push_back(rx);
+                osg::Vec3f ry = dir + up * angle; ry.normalize(); rays.push_back(ry);
+            }
+        }
+
+        const ESM::RefId attackerSpace = attacker.getCell()->getCell()->getWorldSpace();
+        const btVector3 from = Misc::Convert::toBullet(origin);
+        Ragdoll* bestRagdoll = nullptr;
+        MWWorld::Ptr bestPtr;
+        std::size_t bestPart = 0;
+        osg::Vec3f bestPoint, bestNormal(0.f, 0.f, 1.f);
+        float bestFraction = 2.f;
+
+        for (const osg::Vec3f& rayDir : rays)
+        {
+            CorpseRay ray(from, Misc::Convert::toBullet(origin + rayDir * reach), ignoredAttacker);
+            mTaskScheduler->rayTest(ray.m_rayFromWorld, ray.m_rayToWorld, ray);
+            if (!ray.hasHit() || float(ray.m_closestHitFraction) >= bestFraction)
+                continue;
+            const btCollisionObject* hitObj = ray.m_collisionObject;
+            if (!hitObj)
+                continue;
+            for (const auto& [ragRef, ragdoll] : mRagdolls)
+            {
+                if (!ragdoll || mPushRagdolls.contains(ragRef))
+                    continue;
+                const auto& bodies = ragdoll->getCollisionBodies();
+                const auto foundBody = std::find(bodies.begin(), bodies.end(), hitObj);
+                if (foundBody == bodies.end())
+                    continue;
+                const auto ragPtr = ragdoll->getPtr();
+                if (!ragPtr.isInCell() || !ragPtr.getRefData().isEnabled()
+                    || ragPtr.getCell()->getCell()->getWorldSpace() != attackerSpace)
+                    continue;
+                const auto& stats = ragPtr.getClass().getCreatureStats(ragPtr);
+                if (!stats.isDead() || stats.mBrutalGroundFinisherVictim)
+                    continue;
+                if (ragPtr == mHeldObject && mHeldFragment != 0
+                    && ragdoll->detachedFragment(hitObj) == mHeldFragment)
+                    continue;
+                bestRagdoll = ragdoll.get();
+                bestPtr = ragPtr;
+                bestPart = static_cast<std::size_t>(std::distance(bodies.begin(), foundBody));
+                bestPoint = Misc::Convert::toOsg(ray.m_hitPointWorld);
+                bestNormal = Misc::Convert::toOsg(ray.m_hitNormalWorld);
+                bestFraction = float(ray.m_closestHitFraction);
+                break;
+            }
+        }
+
+        if (!bestRagdoll)
+            return false;
+
+        osg::Vec3f horizForward(dir.x(), dir.y(), 0.f);
+        if (horizForward.normalize() < 1e-3f)
+        {
+            const float yaw = attacker.getRefData().getPosition().rot[2];
+            horizForward.set(std::sin(yaw), std::cos(yaw), 0.f);
+        }
+        osg::Vec3f pushDir;
+        if (attackType == ESM::Weapon::AT_Slash)
+        {
+            const float sideSign = slashRight ? -1.f : 1.f;
+            pushDir = right * (sideSign * 0.80f) + horizForward * 0.45f;
+        }
+        else if (attackType == ESM::Weapon::AT_Chop)
+            pushDir = horizForward * 0.85f;
+        else
+            pushDir = horizForward;
+        if (pushDir.normalize() < 1e-3f)
+            pushDir = horizForward;
+
+        float weight = 2.f;
+        if (!weapon.isEmpty() && weapon.getType() == ESM::REC_WEAP)
+            weight = std::clamp(weapon.get<ESM::Weapon>()->mBase->mData.mWeight, 1.f, 45.f);
+        const float weightScale = std::clamp(0.75f + std::sqrt(weight) * 0.14f, 0.85f, 1.65f);
+        const float chargeScale = weak ? 0.50f
+            : (charged ? 1.35f : (0.70f + 0.40f * std::clamp(attackStrength, 0.f, 1.f)));
+        const float localSpeed = std::clamp(190.f * weightScale * chargeScale, 100.f, 420.f);
+        const float carrySpeed = std::clamp(65.f * weightScale * chargeScale, 30.f, 190.f);
+        const float localLift = std::clamp(localSpeed * 0.22f, 18.f, 80.f);
+        const float carryLift = std::clamp(carrySpeed * 0.24f, 12.f, 45.f);
+
+        const osg::Vec3f localDeltaV = pushDir * localSpeed + osg::Vec3f(0.f, 0.f, localLift);
+        const osg::Vec3f carryDeltaV = pushDir * carrySpeed + osg::Vec3f(0.f, 0.f, carryLift);
+        if (!bestRagdoll->applyCorpseImpulse(bestPart, bestPoint, localDeltaV, carryDeltaV, true))
+            return false;
+
+        MWBase::Environment::get().getSoundManager()->playSound3D(
+            bestPtr, ESM::RefId::stringRefId("Health Damage"), 0.85f, charged ? 0.92f : 1.02f);
+        if (Settings::game().mBrutalEnabled && Settings::game().mNpcBloodDecals && bestPtr.getClass().isNpc()
+            && bestPtr.get<ESM::NPC>()->mBase->mBloodType == 0)
+        {
+            if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(
+                    MWBase::Environment::get().getWorld()->getAnimation(bestPtr)))
+            {
+                const std::string_view kind = attackType == ESM::Weapon::AT_Slash ? "slash"
+                    : attackType == ESM::Weapon::AT_Chop ? "chop" : "thrust";
+                npc->addBloodDecal(bestPoint, bestNormal, kind, charged, -1);
+            }
+        }
+        return true;
+    }
+
     void PhysicsSystem::sampleNpcRagdollAnimation(float duration)
     {
         if (!Settings::game().mRagdollEnhancement)
@@ -1572,6 +1776,7 @@ namespace MWPhysics
                 MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(actor);
             }
             mKickWatches.clear();
+            mRagdollFootCooldowns.clear();
             return;
         }
 
@@ -1614,6 +1819,7 @@ namespace MWPhysics
         // for the whole group, then select one deterministic residual clock.
         if (!mRagdolls.empty()) mTaskScheduler->waitForRagdollStep();
         processSuperKickContacts();
+        applyNpcRagdollFootNudges(duration);
         struct Update
         {
             MWWorld::Ptr ptr;
@@ -1809,6 +2015,193 @@ namespace MWPhysics
             MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(ptr);
             if (!standUp.empty())
                 MWBase::Environment::get().getMechanicsManager()->staggerActor(ptr, standUp);
+        }
+    }
+
+    void PhysicsSystem::applyNpcRagdollFootNudges(float duration)
+    {
+        if (!std::isfinite(duration) || duration <= 0.f)
+            return;
+        if (mRagdolls.empty())
+        {
+            mRagdollFootCooldowns.clear();
+            return;
+        }
+        for (auto it = mRagdollFootCooldowns.begin(); it != mRagdollFootCooldowns.end(); )
+        {
+            bool anyActive = false;
+            for (float& timer : it->second.walk)
+            {
+                if (timer > 0.f)
+                {
+                    timer = std::max(0.f, timer - duration);
+                    anyActive = anyActive || timer > 0.f;
+                }
+            }
+            for (float& timer : it->second.slide)
+            {
+                if (timer > 0.f)
+                {
+                    timer = std::max(0.f, timer - duration);
+                    anyActive = anyActive || timer > 0.f;
+                }
+            }
+            if (!anyActive)
+                it = mRagdollFootCooldowns.erase(it);
+            else
+                ++it;
+        }
+
+        struct MovingActorFoot
+        {
+            const MWWorld::LiveCellRefBase* ref = nullptr;
+            ESM::RefId worldSpace;
+            osg::Vec3f position;
+            osg::Vec3f velocity;
+            float radius = 20.f;
+            float zMin = 0.f;
+            float zMax = 0.f;
+            bool sliding = false;
+        };
+        std::vector<MovingActorFoot> movers;
+        movers.reserve(8);
+        for (const auto& [ref, actor] : mActors)
+        {
+            if (!actor || !actor->isActive() || actor->isRagdoll())
+                continue;
+            const auto ptr = actor->getPtr();
+            if (!ptr.isInCell() || !ptr.getRefData().isEnabled())
+                continue;
+            const auto& stats = ptr.getClass().getCreatureStats(ptr);
+            if (stats.isDead())
+                continue;
+            const osg::Vec3f vel = actor->getSimulationVelocity();
+            const float speedXY = std::hypot(vel.x(), vel.y());
+            if (!std::isfinite(speedXY) || speedXY < 40.f)
+                continue;
+            osg::Vec3f pos = actor->getPosition();
+            const osg::Vec3f half = actor->getHalfExtents();
+            if (!pos.valid() || !half.valid())
+                continue;
+            const bool sliding = stats.mBrutalSliding;
+            float radius = std::clamp(std::max(half.x(), half.y()) * 0.85f, 12.f, 34.f);
+            if (sliding)
+            {
+                pos.x() += (vel.x() / speedXY) * 16.f;
+                pos.y() += (vel.y() / speedXY) * 16.f;
+                radius *= 1.20f;
+            }
+            const float footHeight = std::clamp(half.z() * 0.55f, 18.f, 38.f);
+            movers.push_back(MovingActorFoot{
+                ref,
+                ptr.getCell()->getCell()->getWorldSpace(),
+                pos,
+                osg::Vec3f(vel.x(), vel.y(), 0.f),
+                radius,
+                pos.z() - 6.f,
+                pos.z() + footHeight,
+                sliding,
+            });
+        }
+        if (movers.empty())
+            return;
+
+        auto heldFragmentBitMask = [](unsigned heldFragment) -> unsigned {
+            if (heldFragment == Ragdoll::HeadFragment) return 1u << 6;
+            if (heldFragment == 1u) return 1u << 1;
+            if (heldFragment == 2u) return 1u << 2;
+            if (heldFragment == 4u) return 1u << 3;
+            if (heldFragment == 8u) return 1u << 4;
+            return 0u;
+        };
+
+        std::vector<PhysicsTaskScheduler::RagdollFootQuery> queries;
+        std::vector<RagdollFootCooldownKey> queryKeys;
+        constexpr float coarseRange = 180.f;
+        constexpr float coarseRangeSq = coarseRange * coarseRange;
+
+        for (const auto& [ragRef, ragdoll] : mRagdolls)
+        {
+            if (!ragdoll || mPushRagdolls.contains(ragRef))
+                continue;
+            btActionInterface* action = ragdoll->getStepAction();
+            if (!action)
+                continue;
+            const auto ragPtr = ragdoll->getPtr();
+            if (!ragPtr.isInCell() || !ragPtr.getRefData().isEnabled())
+                continue;
+            const auto& stats = ragPtr.getClass().getCreatureStats(ragPtr);
+            if (!stats.isDead() || stats.mBrutalGroundFinisherVictim)
+                continue;
+            const ESM::RefId ragWorldSpace = ragPtr.getCell()->getCell()->getWorldSpace();
+            const bool hasDetached = ragdoll->isTorsoDetached() || ragdoll->getSeveredLimbsMask() != 0
+                || (!ragdoll->getHeadState().empty() && ragdoll->getHeadState().front().x() != 0.f);
+            const osg::Vec3f ragPos = ragPtr.getRefData().getPosition().asVec3();
+            const unsigned heldMask = (ragPtr == mHeldObject && mHeldFragment != 0)
+                ? heldFragmentBitMask(mHeldFragment) : 0u;
+
+            for (const auto& mover : movers)
+            {
+                if (mover.worldSpace != ragWorldSpace)
+                    continue;
+                if (!hasDetached)
+                {
+                    const float dx = mover.position.x() - ragPos.x();
+                    const float dy = mover.position.y() - ragPos.y();
+                    const float dz = mover.position.z() - ragPos.z();
+                    if (dx * dx + dy * dy > coarseRangeSq || std::abs(dz) > 120.f)
+                        continue;
+                }
+                const RagdollFootCooldownKey key{ mover.ref, ragRef };
+                unsigned cooldownMask = 0u;
+                if (const auto cdIt = mRagdollFootCooldowns.find(key); cdIt != mRagdollFootCooldowns.end())
+                {
+                    const auto& activeTimers = mover.sliding ? cdIt->second.slide : cdIt->second.walk;
+                    for (unsigned frag = 0; frag < 7; ++frag)
+                        if (activeTimers[frag] > 0.f)
+                            cooldownMask |= (1u << frag);
+                }
+                const unsigned ignoredMask = heldMask | cooldownMask;
+                if (!hasDetached && (ignoredMask & 1u) != 0)
+                    continue;
+
+                PhysicsTaskScheduler::RagdollFootQuery query;
+                query.action = action;
+                query.contact.position = Misc::Convert::toBullet(mover.position);
+                query.contact.velocity = Misc::Convert::toBullet(mover.velocity);
+                query.contact.radius = mover.radius;
+                query.contact.zMin = mover.zMin;
+                query.contact.zMax = mover.zMax;
+                query.contact.ignoredFragmentMask = ignoredMask;
+                query.contact.sliding = mover.sliding;
+                queries.push_back(query);
+                queryKeys.push_back(key);
+            }
+        }
+
+        if (queries.empty())
+            return;
+
+        mTaskScheduler->applyRagdollFootNudges(queries);
+
+        for (std::size_t i = 0; i < queries.size(); ++i)
+        {
+            const unsigned mask = queries[i].nudgedMask;
+            if (!mask)
+                continue;
+            auto& timers = mRagdollFootCooldowns[queryKeys[i]];
+            for (unsigned frag = 0; frag < 7; ++frag)
+            {
+                if (!(mask & (1u << frag)))
+                    continue;
+                if (queries[i].contact.sliding)
+                {
+                    timers.slide[frag] = 0.55f;
+                    timers.walk[frag] = std::max(timers.walk[frag], 0.55f);
+                }
+                else
+                    timers.walk[frag] = 0.30f;
+            }
         }
     }
 
@@ -2692,7 +3085,8 @@ namespace MWPhysics
         }
         else
         {
-            const int aimMask = CollisionType_World | CollisionType_Actor | CollisionType_Door | CollisionType_HeightMap;
+            const int aimMask = CollisionType_World | CollisionType_Actor | CollisionType_Door
+                | CollisionType_HeightMap | CollisionType_Dynamic;
             const auto aimHit = castRay(eyePos, eyePos + aim * 2000.f, { holder, mHeldObject }, {}, aimMask, CollisionType_Actor);
             const osg::Vec3f aimPoint = aimHit.mHit ? aimHit.mHitPos : (eyePos + aim * 1200.f);
             const osg::Vec3f curCenter = mTaskScheduler->getHeldCenter();
@@ -2766,8 +3160,12 @@ namespace MWPhysics
                 for (const auto& [ref, ragdoll] : mRagdolls)
                 {
                     const auto& bodies = ragdoll->getCollisionBodies();
-                    if (std::find(bodies.begin(), bodies.end(), entry.actor) != bodies.end())
-                    { hit.victim = ragdoll->getPtr(); break; }
+                    if (const auto found = std::find(bodies.begin(), bodies.end(), entry.actor); found != bodies.end())
+                    {
+                        hit.victim = ragdoll->getPtr();
+                        hit.ragdollPart = static_cast<int>(std::distance(bodies.begin(), found));
+                        break;
+                    }
                 }
             }
             if (hit.victim.isEmpty())
@@ -2854,13 +3252,33 @@ namespace MWPhysics
         if (const auto ragIt = mRagdolls.find(hit.victim.mRef); ragIt != mRagdolls.end())
         {
             osg::Vec3f dir = hit.velocity;
-            if (dir.normalize() < 1e-3f)
+            const float speed = dir.normalize();
+            if (speed < 1e-3f)
                 dir = osg::Vec3f(0, 1, 0);
             std::size_t part = 0;
-            osg::Vec3f pt = hit.hitPos;
-            const float dist = ragIt->second->findKickPart(hit.hitPos - dir * 20.f, dir, 70.f, -1.f, part, pt);
-            if (dist < 0.f)
-                part = 0;
+            if (hit.ragdollPart >= 0 && static_cast<std::size_t>(hit.ragdollPart) < ragIt->second->partCount())
+                part = static_cast<std::size_t>(hit.ragdollPart);
+            else
+            {
+                osg::Vec3f pt = hit.hitPos;
+                if (ragIt->second->findKickPart(hit.hitPos - dir * 20.f, dir, 70.f, -1.f, part, pt) < 0.f)
+                    part = 0;
+            }
+            if (stats.isDead())
+            {
+                osg::Vec3f horiz(dir.x(), dir.y(), 0.f);
+                if (horiz.normalize() < 1e-3f)
+                    horiz = osg::Vec3f(0.f, 1.f, 0.f);
+                const float massScale = std::clamp(0.45f + std::sqrt(std::max(0.25f, hit.mass)) * 0.22f, 0.55f, 1.45f);
+                const float adrScale = hit.adrenaline ? 1.35f : 1.f;
+                const float localSpeed = std::clamp(speed * 0.34f * massScale * adrScale, 90.f, 400.f);
+                const float carrySpeed = std::clamp(speed * 0.14f * massScale * adrScale, 35.f, 200.f);
+                const osg::Vec3f localDeltaV = horiz * localSpeed + osg::Vec3f(0.f, 0.f, std::clamp(localSpeed * 0.22f, 16.f, 75.f));
+                const osg::Vec3f carryDeltaV = horiz * carrySpeed + osg::Vec3f(0.f, 0.f, std::clamp(carrySpeed * 0.24f, 12.f, 45.f));
+                result.applied = ragIt->second->applyCorpseImpulse(part, hit.hitPos, localDeltaV, carryDeltaV, false);
+                result.headHit = ragIt->second->isDetachedHeadPart(part);
+                return result;
+            }
             ragIt->second->applyKick(part, hit.velocity * std::clamp(hit.mass * .12f, .2f, .5f), hit.hitPos);
             result.applied = true;
             result.knockedDown = true;

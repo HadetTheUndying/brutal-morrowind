@@ -186,6 +186,7 @@ namespace MWPhysics
         osg::Vec3f hitNormal;
         float mass = 1.f;
         bool adrenaline = false;
+        int ragdollPart = -1;
     };
 
     struct DynamicObjectImpact
@@ -342,6 +343,9 @@ namespace MWPhysics
         std::map<std::string, double> getNpcRagdollEnhancementState(const MWWorld::Ptr& ptr) const;
         bool applyNpcRagdollImpact(const MWWorld::Ptr& ptr, std::size_t part, const osg::Vec3f& point,
             const osg::Vec3f& impulse, std::uint64_t id);
+        bool applyMeleeRagdollHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, int attackType,
+            float attackStrength, bool charged, bool weak, bool slashRight,
+            const osg::Vec3f& origin, const osg::Vec3f& forward, float reach);
         // Kicks the nearest reachable ragdoll part (body or severed head). Returns the corpse,
         // or an empty Ptr; headHit reports a severed head.
         MWWorld::Ptr kickNpcRagdoll(const osg::Vec3f& origin, const osg::Vec3f& forward, float reach,
@@ -478,7 +482,29 @@ namespace MWPhysics
         struct KickWatch { MWWorld::Ptr actor, attacker; osg::Vec3f direction; float age=0.f; float lift=0.f; };
         std::unordered_map<const MWWorld::LiveCellRefBase*, KickWatch> mKickWatches;
         ObjectMap mObjects;
+        void applyNpcRagdollFootNudges(float duration);
         std::unordered_map<const MWWorld::LiveCellRefBase*, std::unique_ptr<Ragdoll>> mRagdolls;
+        struct RagdollFootCooldownKey
+        {
+            const MWWorld::LiveCellRefBase* actor = nullptr;
+            const MWWorld::LiveCellRefBase* ragdoll = nullptr;
+            bool operator==(const RagdollFootCooldownKey&) const = default;
+        };
+        struct RagdollFootCooldownHash
+        {
+            std::size_t operator()(const RagdollFootCooldownKey& key) const noexcept
+            {
+                const auto h1 = std::hash<const void*>{}(key.actor);
+                const auto h2 = std::hash<const void*>{}(key.ragdoll);
+                return h1 ^ (h2 + 0x9e3779b97f4a7c15ULL + (h1 << 6) + (h1 >> 2));
+            }
+        };
+        struct RagdollFootCooldownTimers
+        {
+            std::array<float, 7> walk{};
+            std::array<float, 7> slide{};
+        };
+        std::unordered_map<RagdollFootCooldownKey, RagdollFootCooldownTimers, RagdollFootCooldownHash> mRagdollFootCooldowns;
         struct RagdollAnimationSample
         {
             std::map<std::string, osg::Matrixf, std::less<>> bones;

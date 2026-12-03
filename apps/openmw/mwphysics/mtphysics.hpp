@@ -24,6 +24,7 @@
 #include "physicssystem.hpp"
 #include "ptrholder.hpp"
 #include "dynamictransform.hpp"
+#include "ragdollstep.hpp"
 
 class btRigidBody;
 class btTypedConstraint;
@@ -73,6 +74,15 @@ namespace MWPhysics
         bool applyRagdollImpact(btActionInterface* action, const struct RagdollImpact& event);
         bool applyRagdollKick(btActionInterface* action, std::size_t part, const btVector3& point,
             const btVector3& velocity, std::uint64_t id);
+        struct RagdollFootQuery
+        {
+            btActionInterface* action = nullptr;
+            RagdollFootContact contact;
+            unsigned nudgedMask = 0;
+        };
+        void applyRagdollFootNudges(std::vector<RagdollFootQuery>& queries);
+        bool applyRagdollCorpseImpulse(btActionInterface* action, std::size_t part, const btVector3& point,
+            const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee);
         std::map<std::string, double> readRagdollControl(btActionInterface* action) const;
         struct SuperKickActor
         {

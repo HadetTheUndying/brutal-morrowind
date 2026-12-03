@@ -1261,21 +1261,27 @@ namespace MWPhysics
                 ragdoll ? sRagdollMask : sGrabHeldMask);
         }
 
+        template <class IsRagdoll>
         struct FlyingActorContactCallback final : btCollisionWorld::ContactResultCallback
         {
             const btCollisionObject* mSelf;
+            const btCollisionObject* mSecondSelf;
             const btCollisionObject* mOwner;
+            IsRagdoll mIsRagdoll;
             const btCollisionObject* mHitActor = nullptr;
             btVector3 mHitPoint{ 0, 0, 0 };
             btVector3 mHitNormal{ 0, 0, 1 };
             btScalar mBestDistance = BT_LARGE_FLOAT;
 
-            FlyingActorContactCallback(const btCollisionObject* self, const btCollisionObject* owner)
+            FlyingActorContactCallback(const btCollisionObject* self, const btCollisionObject* secondSelf,
+                const btCollisionObject* owner, IsRagdoll isRagdoll)
                 : mSelf(self)
+                , mSecondSelf(secondSelf)
                 , mOwner(owner)
+                , mIsRagdoll(isRagdoll)
             {
                 m_collisionFilterGroup = CollisionType_World | CollisionType_Dynamic;
-                m_collisionFilterMask = CollisionType_Actor;
+                m_collisionFilterMask = CollisionType_Actor | CollisionType_Dynamic;
             }
 
             bool needsCollision(btBroadphaseProxy* proxy0) const override
@@ -1283,8 +1289,9 @@ namespace MWPhysics
                 if (!btCollisionWorld::ContactResultCallback::needsCollision(proxy0))
                     return false;
                 const auto* obj = static_cast<const btCollisionObject*>(proxy0->m_clientObject);
-                return obj && obj != mSelf && obj != mOwner
-                    && (proxy0->m_collisionFilterGroup & CollisionType_Actor) != 0;
+                if (!obj || obj == mSelf || obj == mSecondSelf || obj == mOwner)
+                    return false;
+                return (proxy0->m_collisionFilterGroup & CollisionType_Actor) != 0 || mIsRagdoll(obj);
             }
 
             btScalar addSingleResult(btManifoldPoint& cp, const btCollisionObjectWrapper* colObj0Wrap, int, int,
@@ -1294,7 +1301,7 @@ namespace MWPhysics
                     return 1.f;
                 const bool selfIs0 = colObj0Wrap->getCollisionObject() == mSelf;
                 const auto* other = selfIs0 ? colObj1Wrap->getCollisionObject() : colObj0Wrap->getCollisionObject();
-                if (!other || other == mSelf || other == mOwner)
+                if (!other || other == mSelf || other == mSecondSelf || other == mOwner)
                     return 1.f;
                 if (cp.getDistance() < mBestDistance)
                 {
@@ -1307,19 +1314,24 @@ namespace MWPhysics
             }
         };
 
+        template <class IsRagdoll>
         struct FlyingActorSweepCallback final : btCollisionWorld::ClosestConvexResultCallback
         {
             const btCollisionObject* mSelf;
+            const btCollisionObject* mSecondSelf;
             const btCollisionObject* mOwner;
+            IsRagdoll mIsRagdoll;
 
             FlyingActorSweepCallback(const btVector3& from, const btVector3& to, const btCollisionObject* self,
-                const btCollisionObject* owner)
+                const btCollisionObject* secondSelf, const btCollisionObject* owner, IsRagdoll isRagdoll)
                 : ClosestConvexResultCallback(from, to)
                 , mSelf(self)
+                , mSecondSelf(secondSelf)
                 , mOwner(owner)
+                , mIsRagdoll(isRagdoll)
             {
                 m_collisionFilterGroup = CollisionType_World | CollisionType_Dynamic;
-                m_collisionFilterMask = CollisionType_Actor;
+                m_collisionFilterMask = CollisionType_Actor | CollisionType_Dynamic;
             }
 
             bool needsCollision(btBroadphaseProxy* proxy0) const override
@@ -1327,8 +1339,9 @@ namespace MWPhysics
                 if (!ClosestConvexResultCallback::needsCollision(proxy0))
                     return false;
                 const auto* obj = static_cast<const btCollisionObject*>(proxy0->m_clientObject);
-                return obj && obj != mSelf && obj != mOwner
-                    && (proxy0->m_collisionFilterGroup & CollisionType_Actor) != 0;
+                if (!obj || obj == mSelf || obj == mSecondSelf || obj == mOwner)
+                    return false;
+                return (proxy0->m_collisionFilterGroup & CollisionType_Actor) != 0 || mIsRagdoll(obj);
             }
         };
     }
@@ -1663,13 +1676,17 @@ namespace MWPhysics
             btVector3 hitPos = curOrigin;
             btVector3 hitNormal(0, 0, 1);
 
-            const auto findContact = [&](btRigidBody* part, const btVector3& previous) {
+            const auto isTargetRagdoll = [&](const btCollisionObject* obj) {
+                const auto* rb = btRigidBody::upcast(obj);
+                return rb && rb != heldBody && mRagdollTransforms.contains(rb);
+            };
+            const auto findContact = [&](btRigidBody* part, btRigidBody* otherSelf, const btVector3& previous) {
                 const btTransform current = part->getWorldTransform();
                 if ((current.getOrigin() - previous).length2() > btScalar(1e-4))
                 {
                     const btCollisionShape* rawShape = part->getCollisionShape();
                     const btTransform from(current.getRotation(), previous);
-                    FlyingActorSweepCallback sweep(previous, current.getOrigin(), part, it->owner);
+                    FlyingActorSweepCallback sweep(previous, current.getOrigin(), part, otherSelf, it->owner, isTargetRagdoll);
                     if (rawShape && rawShape->isConvex())
                         mCollisionWorld->convexSweepTest(static_cast<const btConvexShape*>(rawShape), from, current, sweep);
                     else
@@ -1685,7 +1702,7 @@ namespace MWPhysics
                         return;
                     }
                 }
-                FlyingActorContactCallback contact(part, it->owner);
+                FlyingActorContactCallback contact(part, otherSelf, it->owner, isTargetRagdoll);
                 ContactTestWrapper::contactTest(mCollisionWorld, part, contact);
                 if (contact.mHitActor)
                 {
@@ -1694,9 +1711,37 @@ namespace MWPhysics
                     hitNormal = contact.mHitNormal;
                 }
             };
-            findContact(body, it->prevOrigin);
+            findContact(body, it->secondBody, it->prevOrigin);
             if (!hitActor && it->secondBody)
-                findContact(it->secondBody, it->secondPrevOrigin);
+                findContact(it->secondBody, body, it->secondPrevOrigin);
+            if (!hitActor && mCollisionWorld && mCollisionWorld->getDispatcher())
+            {
+                // Bullet already resolves Dynamic<->Dynamic contacts during stepSimulation,
+                // which can separate the flying prop slightly before sweep/contactTest runs.
+                auto* dispatcher = mCollisionWorld->getDispatcher();
+                const int numManifolds = dispatcher->getNumManifolds();
+                for (int m = 0; m < numManifolds && !hitActor; ++m)
+                {
+                    const auto* manifold = dispatcher->getManifoldByIndexInternal(m);
+                    const auto* b0 = manifold->getBody0();
+                    const auto* b1 = manifold->getBody1();
+                    const bool match0 = (b0 == body || b0 == it->secondBody) && isTargetRagdoll(b1);
+                    const bool match1 = (b1 == body || b1 == it->secondBody) && isTargetRagdoll(b0);
+                    if (!match0 && !match1)
+                        continue;
+                    for (int c = 0; c < manifold->getNumContacts(); ++c)
+                    {
+                        const auto& pt = manifold->getContactPoint(c);
+                        if (pt.getDistance() <= btScalar(0.5))
+                        {
+                            hitActor = match0 ? b1 : b0;
+                            hitPos = match0 ? pt.getPositionWorldOnB() : pt.getPositionWorldOnA();
+                            hitNormal = match0 ? pt.m_normalWorldOnB : -pt.m_normalWorldOnB;
+                            break;
+                        }
+                    }
+                }
+            }
 
             if (hitActor)
             {
@@ -1866,6 +1911,27 @@ namespace MWPhysics
     {
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         return static_cast<RagdollStepAction*>(action)->kick(part, point, velocity, id);
+    }
+
+    void PhysicsTaskScheduler::applyRagdollFootNudges(std::vector<RagdollFootQuery>& queries)
+    {
+        if (queries.empty())
+            return;
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
+        for (auto& query : queries)
+        {
+            if (query.action)
+                query.nudgedMask = static_cast<RagdollStepAction*>(query.action)->footNudge(query.contact);
+        }
+    }
+
+    bool PhysicsTaskScheduler::applyRagdollCorpseImpulse(btActionInterface* action, std::size_t part,
+        const btVector3& point, const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee)
+    {
+        if (!action)
+            return false;
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
+        return static_cast<RagdollStepAction*>(action)->corpseImpulse(part, point, localDeltaV, carryDeltaV, isMelee);
     }
 
     std::map<std::string, double> PhysicsTaskScheduler::readRagdollControl(btActionInterface* action) const
