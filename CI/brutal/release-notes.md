@@ -1,30 +1,48 @@
-## Combat animations and first-person view
+## Melee Combat & Weapons
+- **Unarmed & weapon draws:** Added *Dark Messiah* first-person unarmed hands and full weapon draw animations, and reduced upward arm drift when looking up.
+- **Block-canceling:** Ordinary melee attacks and bow draws can now be canceled directly into a block.
+- **Airborne attack preparation:** Pressing attack in midair now immediately raises the weapon to prepare a falling strike.
+- **Directional attack option:** Added a setting to swap left and right sidestep attacks.
+- **Slide rebalance:** Sliding now requires a real run-up and an upfront Fatigue cost, pauses Fatigue regeneration while sliding, stops on the first struck target, and no longer triggers point-blank knockdowns during entry.
+- **Adrenaline rebalance:** Reworked adrenaline around risk-reward combat with a higher base charge threshold, multipliers for strike style, combat tempo, and multiple enemies, riposte-gated bonuses with diminishing returns for clinches and perfect shield blocks, faster decay out of combat and during combat lulls, reduced gain from weak critters and low-level foes, and penalties for taking unblocked damage or actively healing mid-fight.
+- **Adrenaline vs. active guard:** Adrenaline melee finishers hitting an active parry or shield block on a non-wounded NPC (30% health or higher) now disarm the weapon or knock the shield away with a guard break instead of killing through guard; wounded enemies (below 30% health) are still executed through block.
+- **Sword clinches:** Added per-target and global clinch cooldowns, Fatigue entry requirements and cost, entry click grace, strength- and skill-scaled struggle clicks, and weapon-scaled clinch loss damage.
+- **Ordinary dismemberment & lethal impact:** Lethal charged melee blows carry directional momentum into ragdoll and now have a configurable chance to dismember without adrenaline (30% by default, 1.5× on neck slashes, without slow motion). An optional setting also allows fast/light killing blows to dismember.
 
-- Fixed clinch entry desynchronization: arm movement, weapon grips and camera motion now start together, without freezing and restarting the arms.
-- Restored camera motion and tracking of the opponent during the clinch struggle.
-- Fixed detached shoulders and visible gaps between the arms and body during dual-dagger clinches, including at wider fields of view.
-- Fixed NPCs standing up or moving during a ground finisher started just before they recover. Victims stay prone throughout the execution, and surviving victims are released if it is interrupted.
-- Fixed robes and bulky cuirasses protruding into the first-person view when looking up or crouching in Dark Messiah animation mode.
-- Sprint and falling attacks follow Dark Messiah's charged-attack controls. Spear and halberd sprint attacks preserve momentum.
-- Fixed kicks: lethal hits immediately carry the kick's momentum into ragdoll without slow motion, and close-range archer kicks require contact.
+## Ranged Combat & Magic
+- **Crossbows:** Added ranged adrenaline finishers (guided lethal headshots with slow motion) for crossbows, isolated crossbows to the vanilla first-person arm skeleton with stabilized camera alignment, and preserved *Dark Messiah* first-person kicks and slides.
+- **Thrown weapons:** Compensated throwing stars, darts, and knives for physical projectile gravity so quick throws cross a room cleanly and charged throws maintain a flat, readable arc.
+- **Projectiles in ragdolls:** Arrows, bolts, and thrown weapons now collide with and stick into dead corpses and knocked-down ragdolls, can be recovered by looting, and leave blood marks and subtle impulses without granting Marksman XP or triggering crime on corpses.
+- **Lethal magic ragdoll:** Lethal magic hits within a 3-second window now transition NPCs directly into ragdoll.
+- **Bound Dagger off-hand equip:** Fixed Bound Dagger disappearing when cast with a short blade in the main hand—it now equips in the off-hand and restores the previous off-hand item when the spell expires.
 
-## Balance
+## NPC AI & Difficulty
+- **Dark Messiah NPC combat moves:** Melee NPCs now perform physical side and back dodges (without i-frames), shield bashes, and kicks to break prolonged player guards, adapt to repeated kicks, vary their responses when their block is attacked, and chain fourth-direction and fast two-hit attacks.
+- **Adaptive shield blocking & stamina:** Shield-bearing NPCs read held charged strikes aimed at them and raise a timed guard that absorbs ordinary charged hits while they have enough Fatigue; adaptive NPCs also regenerate Fatigue steadily in combat after short action delays.
+- **Brutal difficulty curve:** Replaced Morrowind's extreme ±6× difficulty scaling with an asymmetric Brutal combat curve across physical weapons, elemental shields, and actor-vs-actor offensive health-damage and absorb magic. Heavy-hit stagger thresholds are evaluated before difficulty scaling, and higher difficulty sharpens NPC combat reactivity and Fatigue recovery.
 
-- Melee attacks now spend fatigue based on weapon weight and charge. Repeated quick attacks gradually cost more, especially into an active block.
-- Fatigue does not regenerate during attacks or held charges. Exhausted attacks are weaker, cannot stagger and do not drain the defender's fatigue on block.
-- Melee NPCs pursue retreating or circling targets more effectively and flank more smoothly.
-- NPC blocks cost 15% less fatigue. NPCs counter exhausted players and resist light-attack stun locks.
-- Shield users react to aimed missiles after a short delay. Spellcasters use combat magic and keep their distance.
+## Movement, Swimming & Stamina
+- **First-person swimming:** Ported *Dark Messiah* bare-handed swimming animations and an upright water-treading body animation, kept armed and spell stances available in water, and stabilized the camera near the water surface.
+- **Jump Fatigue cost:** Jumping now spends Fatigue by default in Dark Messiah stamina mode, scaled by Acrobatics and encumbrance without knocking the player out at zero Fatigue.
 
-## Movement and magic
+## Physics, Ragdoll & Dismemberment
+- **Interactive resting ragdolls:** Resting corpses and severed heads and limbs now react physically to moving characters' feet, slides, player melee strikes (with hit sound and blood decals), and thrown objects before settling back to sleep.
+- **Better Bodies dismemberment:** Added support for Better Bodies in dismemberment and corpse looting, and closed arm cut caps cleanly.
+- **Wall collision & recoil:** Prevented ragdolls and recovering actors from phasing through walls, and ignored overhead ceilings and corridor sidewalls during weapon wall-recoil checks.
 
-- Hoptoad and other Jump effects add their full magical bonus to the kinetic Acrobatics jump, without a separate magic-bonus cap. Ordinary jumps retain their existing curve.
-- Levitation speed respects effect strength, Speed and encumbrance. First-person legs hold an airborne pose with gentle independent sway instead of running in midair.
+## Camera & First-Person Visuals
+- **First-person shields:** Fixed upside-down *Dark Messiah* first-person shields across vanilla, expansion, and modded shields, and re-centered and bounded tall tower shields so they no longer block the center of the screen.
+- **First-person armor visibility:** Only the player's pauldrons are hidden in first-person view instead of hiding additional upper-body armor.
+- **Kicks & sprint momentum:** Unarmed kicks now use the authored body and camera motion with synchronized leg blending, and sprint attack impulses stay grounded on slopes and jumps.
 
-## Stability
+## Settings
+- **Dark Messiah Stamina subsection:** Moved stamina options into a dedicated **Dark Messiah Stamina** subsection with independent controls for regeneration, combat costs, sprint cost, vanilla run/swim/sneak drain, and jump stamina mode.
+- **Adrenaline subsection:** Moved adrenaline options into a dedicated **Adrenaline** subsection with high-level regulators for mode (**Aggressive** / **Classic**), **Gain rate** (25–200%), and **Penalties** (**Standard** / **Damage only** / **Off**), automatically migrating legacy settings.
+- Added settings for ordinary lethal dismemberment chance, fast-attack dismemberment, and swapping left/right directional attacks.
 
-- Changing animation sets, teleporting or becoming paralyzed no longer leaves the affected special attack or finisher active.
+## Installer & Bug Fixes
+- **Windows upgrades:** The Windows installer now preserves the existing installation directory across upgrades and displays the Brutal Morrowind version.
+- Fixed combat, held-attack, kick-knockout, slide (including spell-stance slides with a weapon equipped), on-strike magic, shallow-water NPC ledge checks, and animation/render state transitions.
 
 ## Updating
-
-To update from **0.3.3** or **0.3.2**, replace the Linux package or run the Windows installer. This release uses import recipe **38** and reuses your existing Dark Messiah import. No reimport is required. Saves and settings carry over.
+To update from **0.3.4** or earlier, replace the Linux package or run the Windows installer. This release uses Dark Messiah import recipe **41** (updated from recipe **38** in 0.3.4 for swimming, unarmed hands, full weapon draws, and new NPC combat animations). Choose **Import and play** in the launcher to rebuild the import from your installed games. Saves and settings carry over.
