@@ -12,14 +12,19 @@ local CAPACITY,MULTIPLIER,MIN_STRENGTH=100,1,.8
 local PERFECT_BLOCK_GAIN=100*2/15
 -- A won clinch or a kick that sends a living opponent into a fall.
 local BONUS_SHARE=1/3
--- DM's base charge is20 points: its1-point loss every20 simulation seconds
--- becomes5 points on this percent gauge. An actual increase resets the timer.
+-- DM's base charge is 20 points: its 1-point loss every 20 simulation seconds
+-- becomes 5 points on this percent gauge in combat. Outside combat, after a brief
+-- grace period, the gauge drains much faster so charges stay inside one encounter.
 local DECAY_INTERVAL,DECAY_AMOUNT=20,5
+local OUT_OF_COMBAT_GRACE,OUT_OF_COMBAT_INTERVAL=5,1
+-- Weak targets (critters or enemies far below the player's level/health) fill less adrenaline.
+local WEAK_HEALTH_FLOOR,WEAK_HEALTH_SHARE=40,.6
+local WEAK_LEVEL_GRACE,WEAK_LEVEL_STEP,WEAK_MIN_FACTOR=3,.10,.15
 -- Keep the reference duration/factor, but start on the exact lethal receipt.
 -- The user requested removing the late .2-second pause so the cut is readable.
 local SLOW_DELAY,SLOW_DURATION,SLOW_FACTOR=0,2,.1
 local meter,serial,gains,spent=0,0,0,0
-local decayElapsed=0
+local decayElapsed,outOfCombatElapsed=0,0
 local slowAttackId
 local slowActive,slowStarted,slowEnded=false,0,0
 local reservation,reservedWeapon=nil,nil
@@ -32,6 +37,34 @@ local seenFinishers,finisherOrder={},{}
 local arm,cancel,query
 local arrestEffectState
 local setEffectActive=types.Actor.setAdrenalineEffectActive
+local checkPlayerCombat=types.Actor.isPlayerInCombat
+local function inCombat()
+    return checkPlayerCombat and checkPlayerCombat(self)==true or false
+end
+local function weakTargetFactor(target,targetMaxHealth)
+    if not target or not target:isValid() or not types.Actor.objectIsInstance(target) then return 1 end
+    local playerHealth=types.Actor.stats.dynamic.health(self).base
+    local maxHealth=targetMaxHealth
+    if type(maxHealth)~='number' or not (maxHealth>0) then
+        maxHealth=types.Actor.stats.dynamic.health(target).base
+    end
+    local healthFactor=1
+    if type(maxHealth)=='number' and maxHealth>0 then
+        local refHealth=math.max(WEAK_HEALTH_FLOOR,
+            (type(playerHealth)=='number' and playerHealth>0 and playerHealth or 0)*WEAK_HEALTH_SHARE)
+        if maxHealth<refHealth then healthFactor=maxHealth/refHealth end
+    end
+    local levelFactor=1
+    if type(maxHealth)~='number' or type(playerHealth)~='number' or maxHealth<playerHealth then
+        local playerLevel=types.Actor.stats.level(self).current
+        local targetLevel=types.Actor.stats.level(target).current
+        if type(playerLevel)=='number' and type(targetLevel)=='number' then
+            local gap=playerLevel-targetLevel-WEAK_LEVEL_GRACE
+            if gap>0 then levelFactor=1-gap*WEAK_LEVEL_STEP end
+        end
+    end
+    return math.max(WEAK_MIN_FACTOR,math.min(1,healthFactor,levelFactor))
+end
 local available=pcall(function()
     arm=types.Actor.armPowerStrike
     cancel=types.Actor.cancelPowerStrike
@@ -85,7 +118,7 @@ local function cancelSlowMotion(reason)
     slowAttackId,slowActive=nil,false
 end
 local function disable()
-    meter,decayElapsed,pendingKick,pendingThrow=0,0,nil,nil
+    meter,decayElapsed,outOfCombatElapsed,pendingKick,pendingThrow=0,0,0,nil,nil
     clearReservation()
     cancelSlowMotion('disabled')
     hud.destroy();fx.destroy();syncArrestEffect(false)
@@ -96,13 +129,39 @@ local function update(dt)
     if loadingThrow then pendingThrow,loadingThrow=nil,false end
     if not settings.get('adrenalineEnabled') then disable();return end
     if not settings.get('slowMotionEnabled') or not settings.get('finisherEnabled') then cancelSlowMotion('disabled') end
-    if types.Actor.isDead(self) then meter,decayElapsed,pendingKick,pendingThrow=0,0,nil,nil;cancelSlowMotion('death')
+    if types.Actor.isDead(self) then
+        meter,decayElapsed,outOfCombatElapsed,pendingKick,pendingThrow=0,0,0,nil,nil
+        cancelSlowMotion('death')
     elseif meter>0 and not pendingKick and not pendingThrow and settings.get('adrenalineDecay') then
-        decayElapsed=decayElapsed+dt
-        while decayElapsed>=DECAY_INTERVAL do
-            decayElapsed=decayElapsed-DECAY_INTERVAL
-            meter=math.max(0,meter-DECAY_AMOUNT)
+        if inCombat() then
+            outOfCombatElapsed=0
+            decayElapsed=decayElapsed+dt
+            while decayElapsed>=DECAY_INTERVAL do
+                decayElapsed=decayElapsed-DECAY_INTERVAL
+                meter=math.max(0,meter-DECAY_AMOUNT)
+            end
+        else
+            if outOfCombatElapsed<OUT_OF_COMBAT_GRACE then
+                outOfCombatElapsed=outOfCombatElapsed+dt
+                if outOfCombatElapsed>=OUT_OF_COMBAT_GRACE then
+                    local overflow=outOfCombatElapsed-OUT_OF_COMBAT_GRACE
+                    outOfCombatElapsed=OUT_OF_COMBAT_GRACE
+                    meter=math.max(0,meter-DECAY_AMOUNT)
+                    decayElapsed=overflow
+                end
+            else
+                decayElapsed=decayElapsed+dt
+            end
+            if outOfCombatElapsed>=OUT_OF_COMBAT_GRACE then
+                while decayElapsed>=OUT_OF_COMBAT_INTERVAL do
+                    decayElapsed=decayElapsed-OUT_OF_COMBAT_INTERVAL
+                    meter=math.max(0,meter-DECAY_AMOUNT)
+                end
+            end
         end
+        if meter<=0 then meter,decayElapsed,outOfCombatElapsed=0,0,0 end
+    else
+        outOfCombatElapsed=0
     end
     local weapon=types.Actor.getEquipment(self)[types.Actor.EQUIPMENT_SLOT.CarriedRight]
     if not settings.get('superKickEnabled') then pendingKick=nil end
@@ -139,7 +198,7 @@ local function superKickResolved(e)
     if not pendingKick or e.kickId~=pendingKick then return end
     lastKickId,pendingKick=e.kickId,nil
     if e.accepted~=true then rejectedKicks=rejectedKicks+1;return end
-    meter,decayElapsed=0,0
+    meter,decayElapsed,outOfCombatElapsed=0,0,0
     spent,superKicks=spent+1,superKicks+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{kickId=e.kickId,superKick=true})
@@ -149,7 +208,7 @@ local function add(amount)
     local before=meter
     meter=math.min(CAPACITY,meter+amount)
     if meter>=CAPACITY-.001 then meter=CAPACITY end
-    if meter>before then decayElapsed=0 end
+    if meter>before then decayElapsed,outOfCombatElapsed=0,0 end
     gains=gains+1
     if before<CAPACITY and meter>=CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
 end
@@ -167,7 +226,7 @@ local function damaged(e)
     if #seenOrder>128 then seen[table.remove(seenOrder,1)]=nil end
     local damageToFill=math.max(settings.get('adrenalineMinDamage'),
         settings.get('adrenalineHealthFraction')*e.targetMaxHealth)
-    add(CAPACITY*e.healthDamage/damageToFill)
+    add(CAPACITY*e.healthDamage/damageToFill*weakTargetFactor(e.target,e.targetMaxHealth))
 end
 -- The player's shield met a blow inside the perfect window (native receipt).
 local seenBlocks,blockOrder={},{}
@@ -180,7 +239,7 @@ local function perfectBlock(e)
         if #blockOrder>64 then seenBlocks[table.remove(blockOrder,1)]=nil end
     end
     perfectBlocks=perfectBlocks+1
-    add(PERFECT_BLOCK_GAIN)
+    add(PERFECT_BLOCK_GAIN*weakTargetFactor(e and e.attacker))
 end
 local function beginSlowMotion(attackId)
     if slowAttackId or not visible() then return end
@@ -204,7 +263,7 @@ end
 local function fill(amount)
     if not settings.get('adrenalineEnabled') or types.Actor.isDead(self) then return false end
     local before=meter
-    meter,decayElapsed=math.max(0,math.min(CAPACITY,tonumber(amount) or CAPACITY)),0
+    meter,decayElapsed,outOfCombatElapsed=math.max(0,math.min(CAPACITY,tonumber(amount) or CAPACITY)),0,0
     if meter<CAPACITY then clearReservation() end
     if before<CAPACITY and meter>=CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
     syncArrestEffect(visible())
@@ -220,7 +279,7 @@ local function resolved(e,ranged)
     if not ranged and not e.successful and not e.blocked then clearReservation();return end
     -- Do not require a current reservation: a menu/cancel event can arrive after
     -- an already-resolved native strike but before its notification reaches Lua.
-    meter,decayElapsed=0,0;spent=spent+1
+    meter,decayElapsed,outOfCombatElapsed=0,0,0;spent=spent+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{attackId=e.attackId,token=e.token,source=ranged and 'projectile' or nil})
 end
@@ -233,7 +292,7 @@ local function projectileFinisher(e)
     end
 end
 local function applyThrowSpend()
-    meter,decayElapsed=0,0;spent=spent+1
+    meter,decayElapsed,outOfCombatElapsed=0,0,0;spent=spent+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{source='throw'})
     syncArrestEffect(visible())
@@ -268,6 +327,8 @@ return {
             superKickPending=pendingKick,superKicks=superKicks,rejectedKicks=rejectedKicks,lastKickId=lastKickId,
             token=available and query(self) or '',gains=gains,spent=spent,hudVisible=hud.isVisible(),
             fxVisible=fx.isVisible(),decayElapsed=decayElapsed,decayInterval=DECAY_INTERVAL,
+            inCombat=inCombat(),outOfCombatElapsed=outOfCombatElapsed,
+            outOfCombatGrace=OUT_OF_COMBAT_GRACE,outOfCombatInterval=OUT_OF_COMBAT_INTERVAL,
             arrestDeferred=arrestEffectState==true,
             decayAmount=DECAY_AMOUNT,minDamage=settings.get('adrenalineMinDamage'),
             healthFraction=settings.get('adrenalineHealthFraction'),perfectBlocks=perfectBlocks,
@@ -280,8 +341,10 @@ return {
         BrutalObjectThrowResolved=throwResolved,
         BrutalAdrenalineFill=function() fill() end,
         -- A won clinch, or a kick that drops an opponent over a ledge or an obstacle: a third of the gauge.
-        BrutalAdrenalineBonus=function()
-            if settings.get('adrenalineEnabled') and not types.Actor.isDead(self) then add(CAPACITY*BONUS_SHARE) end
+        BrutalAdrenalineBonus=function(e)
+            if settings.get('adrenalineEnabled') and not types.Actor.isDead(self) then
+                add(CAPACITY*BONUS_SHARE*weakTargetFactor(e and e.target))
+            end
         end,
         BrutalPerfectShieldBlock=perfectBlock,
         BrutalFinisherConfirmed=confirmedFinisher,
@@ -323,7 +386,8 @@ return {
         -- A save between contact and its queued receipt must not duplicate a
         -- reserved charge. Pending attacks themselves are transient on reload.
         onSave=function()
-            return {amount=(pendingKick or reservationSpent()) and 0 or meter,decayElapsed=decayElapsed,throwId=pendingThrow}
+            return {amount=(pendingKick or reservationSpent()) and 0 or meter,decayElapsed=decayElapsed,
+                outOfCombatElapsed=outOfCombatElapsed,throwId=pendingThrow}
         end,
         onLoad=function(data)
             pendingKick,lastKickId=nil,nil
@@ -336,6 +400,8 @@ return {
             meter=type(value)=='number' and value==value and math.max(0,math.min(CAPACITY,value)) or 0
             local decay=data and data.decayElapsed or 0
             decayElapsed=type(decay)=='number' and decay==decay and math.max(0,math.min(DECAY_INTERVAL,decay)) or 0
+            local ooc=data and data.outOfCombatElapsed or 0
+            outOfCombatElapsed=type(ooc)=='number' and ooc==ooc and math.max(0,math.min(OUT_OF_COMBAT_GRACE,ooc)) or 0
             gains,spent,serial=0,0,0
             slowStarted,slowEnded=0,0
             seen,seenOrder={},{}

@@ -124,9 +124,9 @@ adrenalineMinDamageDescription: "Нижний порог урона здоров
 adrenalineHealthFraction: Доля здоровья для полного адреналина
 adrenalineHealthFractionDescription: "Максимальное здоровье цели умножается на этот коэффициент для расчёта урона до полной шкалы, с учётом минимального порога. По умолчанию 2/3. Значение 0.5 означает половину здоровья цели."
 adrenalineDecay: Убывание адреналина
-adrenalineDecayDescription: "Заряд постепенно убывает вне боя."
+adrenalineDecayDescription: "Заряд медленно убывает в бою и быстро — вне боя."
 finisherEnabled: Адреналиновые добивания оружием
-finisherEnabledDescription: "Полный заряд даёт смертельный заряженный удар оружием."
+finisherEnabledDescription: "Полный заряд даёт смертельный заряженный удар оружием. При попадании в блок или парирование нераненого врага выбивает щит или оружие и ломает защиту."
 groundFinisherEnabled: Добивания на земле
 groundFinisherEnabledDescription: "Отпустите заряженную атаку, прицелившись в лежащего врага со здоровьем ниже указанного порога."
 backstabEnabled: Удар в спину двумя кинжалами

@@ -124,9 +124,9 @@ adrenalineMinDamageDescription: "Lower bound on health damage needed for a full 
 adrenalineHealthFraction: Health fraction for full adrenaline
 adrenalineHealthFractionDescription: "Maximum target health multiplied by this coefficient sets the damage needed for a full gauge, subject to the minimum damage. Default 2/3. A value of 0.5 means half the target's health."
 adrenalineDecay: Adrenaline decay
-adrenalineDecayDescription: "Charge slowly drains between fights."
+adrenalineDecayDescription: "Charge drains slowly in combat and quickly outside combat."
 finisherEnabled: Adrenaline weapon finishers
-finisherEnabledDescription: "Spend a full charge on a lethal charged weapon strike."
+finisherEnabledDescription: "Spend a full charge on a lethal charged weapon strike. Against a healthy enemy's active block or parry, it knocks their shield or weapon away instead."
 groundFinisherEnabled: Ground finishers
 groundFinisherEnabledDescription: "Release a charged attack while aiming at a fallen enemy below the health threshold."
 backstabEnabled: Dual-dagger backstab

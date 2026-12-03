@@ -95,7 +95,7 @@ return {
         if e.result=='win' then
             wins=wins+1
             if awarded~=e.id and I.BrutalAdrenaline then
-                awarded=e.id;self:sendEvent('BrutalAdrenalineBonus',{})
+                awarded=e.id;self:sendEvent('BrutalAdrenalineBonus',{target=e.opponent})
             end
         elseif e.result=='lose' then losses=losses+1
         elseif e.result=='cancel' then cancels=cancels+1 end

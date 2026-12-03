@@ -472,6 +472,10 @@ namespace MWLua
             const auto ptr = object.ptr();
             return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).mBrutalAdrenalineEffectActive;
         };
+        actor["isPlayerInCombat"] = [](const Object& object) {
+            const auto ptr = object.ptr();
+            return ptr == MWMechanics::getPlayer() && MWMechanics::isPlayerInCombat();
+        };
 
         // Keep requested values separately: a master toggle must not erase component preferences.
         // The permanent Lua section remains authoritative across loads.

@@ -1721,10 +1721,16 @@ namespace MWWorld
 
     bool World::disarmNpcWeapon(const Ptr& ptr, const osg::Vec3f& velocity)
     {
-        return releaseNpcEquipment(ptr, false, &velocity);
+        return releaseNpcEquipment(ptr, false, &velocity, InventoryStore::Slot_CarriedRight);
     }
 
-    bool World::releaseNpcEquipment(const Ptr& ptr, bool afterKnockdown, const osg::Vec3f* disarmVelocity)
+    bool World::disarmNpcShield(const Ptr& ptr, const osg::Vec3f& velocity)
+    {
+        return releaseNpcEquipment(ptr, false, &velocity, InventoryStore::Slot_CarriedLeft);
+    }
+
+    bool World::releaseNpcEquipment(
+        const Ptr& ptr, bool afterKnockdown, const osg::Vec3f* disarmVelocity, int disarmSlot)
     {
         if (!Settings::game().mBrutalEquipmentPhysics || !ptr.getClass().isNpc())
             return false;
@@ -1757,25 +1763,29 @@ namespace MWWorld
         for (const int slot : { InventoryStore::Slot_CarriedRight, InventoryStore::Slot_CarriedLeft,
                  InventoryStore::Slot_Ammunition })
         {
-            if (disarmVelocity && slot != InventoryStore::Slot_CarriedRight)
-                break;
+            if (disarmVelocity && slot != disarmSlot)
+                continue;
             const auto equipped = inventory.getSlot(slot);
             if (equipped == inventory.end())
                 continue;
             const Ptr item = *equipped;
-            if (disarmVelocity && item.getType() != ESM::Weapon::sRecordId)
+            if (disarmVelocity && disarmSlot == InventoryStore::Slot_CarriedRight
+                && item.getType() != ESM::Weapon::sRecordId)
                 continue;
             if (std::any_of(candidates.begin(), candidates.end(), [&](const auto& candidate) { return candidate.item == item; }))
                 continue;
             const bool inLeftHand = slot == InventoryStore::Slot_CarriedLeft && animation->getCarriedLeftShown();
             const bool shield = item.getType() == ESM::Armor::sRecordId
                 && item.get<ESM::Armor>()->mBase->mData.mType == ESM::Armor::Shield;
+            if (disarmVelocity && disarmSlot == InventoryStore::Slot_CarriedLeft && !shield)
+                continue;
             const bool carriedLight = dead && inLeftHand && item.getType() == ESM::Light::sRecordId;
             bool heldWeapon = false;
             if (item.getType() == ESM::Weapon::sRecordId)
             {
                 const auto* type = MWMechanics::getWeaponType(item.get<ESM::Weapon>()->mBase->mData.mType);
-                if (disarmVelocity && type->mWeaponClass != ESM::WeaponType::Melee)
+                if (disarmVelocity && disarmSlot == InventoryStore::Slot_CarriedRight
+                    && type->mWeaponClass != ESM::WeaponType::Melee)
                     continue;
                 heldWeapon = type->mWeaponClass != ESM::WeaponType::Ammo;
                 if (!heldWeapon && slot != InventoryStore::Slot_Ammunition)
@@ -1805,7 +1815,10 @@ namespace MWWorld
                 bool hasFrame = false;
                 if (disarmVelocity)
                 {
-                    if (const auto hand = animation->getBoneWorldMatrix(leftHand ? "Bip01 L Hand" : "Bip01 R Hand"))
+                    auto hand = (shield && inLeftHand) ? animation->getBoneWorldMatrix("Shield Bone") : std::nullopt;
+                    if (!hand)
+                        hand = animation->getBoneWorldMatrix(leftHand ? "Bip01 L Hand" : "Bip01 R Hand");
+                    if (hand)
                     {
                         frame = *hand;
                         candidate.linear = *disarmVelocity;

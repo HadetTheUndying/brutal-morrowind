@@ -739,7 +739,7 @@ namespace MWClass
             // remains beyond body reach. Opening that guard cannot damage the
             // distant body or apply on-strike enchantments through the item.
             brutalBlocked = MWMechanics::blockMeleeAttack(
-                ptr, victim, weapon, damage, attackStrength, hitPosition, contactPart);
+                ptr, victim, weapon, damage, attackStrength, hitPosition, contactPart, brutalPowered);
             damage = 0.f;
             brutalSuccessful = true;
             MWBase::Environment::get().getLuaManager()->onHit(ptr, victim, weapon, MWWorld::Ptr(), type,
@@ -786,7 +786,8 @@ namespace MWClass
         MWMechanics::applyElementalShields(ptr, victim);
 
         brutalBlocked = !groundFinisher
-            && MWMechanics::blockMeleeAttack(ptr, victim, weapon, damage, attackStrength, hitPosition, contactPart);
+            && MWMechanics::blockMeleeAttack(
+                ptr, victim, weapon, damage, attackStrength, hitPosition, contactPart, brutalPowered);
         if (brutalBlocked)
             damage = 0;
 

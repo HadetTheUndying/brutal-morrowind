@@ -1,6 +1,7 @@
 Brutal Morrowind (unreleased)
 ----------------------------
 
+    Balance & Adrenaline: Adrenaline melee finishers hitting an active sword parry or shield block on a non-wounded NPC (>= 30% health) no longer kill through guard — sword parries disarm the weapon and shield blocks knock the shield away with guard break and knockback, spending the charge; wounded enemies (< 30% health) are still executed through block. Adrenaline now drains much faster outside combat (5s grace, then 5%/s) while keeping slow in-combat decay, and weak enemies (critters or foes far below the player's level and health) grant reduced adrenaline gain.
     First-person shields: Fixed Dark Messiah first-person shield orientation (all vanilla, expansion and modded shields now sit right-side up matching vanilla OpenMW's Shield Bone convention) and re-centered/bounded tall tower shields so they no longer cover 40–60% of the screen.
     Magic & Dual Wield: Fixed Bound Dagger failing and disappearing when cast with a short blade equipped in the main hand — the summoned dagger now equips properly in the off-hand slot, switches to weapon stance, and restores the previous off-hand item when the spell expires.
     Balance & Settings: Split Dark Messiah stamina into its own subsection under Scripts > Brutal Morrowind with independent toggles for regeneration, combat costs, sprint cost, vanilla run/swim/sneak drain, and jump stamina mode (Dark Messiah formula / Vanilla GMST / Off).

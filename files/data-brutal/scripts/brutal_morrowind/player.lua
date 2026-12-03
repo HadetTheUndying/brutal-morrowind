@@ -384,10 +384,10 @@ return {
             ragdollHits = ragdollHits + 1
         end,
         -- The engine: this kick sent a living NPC over a ledge into a ragdoll.
-        BrutalKickRagdoll = function()
+        BrutalKickRagdoll = function(data)
             if not settings.get('kickEnabled') then return end
             -- Reward the fall (a third of the gauge) without changing simulation speed.
-            self:sendEvent('BrutalAdrenalineBonus', {})
+            self:sendEvent('BrutalAdrenalineBonus', {target = data and data.target})
         end,
     },
     engineHandlers = {

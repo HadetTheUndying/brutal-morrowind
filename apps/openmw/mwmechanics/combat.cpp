@@ -63,18 +63,28 @@ namespace
 
 namespace MWMechanics
 {
+    namespace
+    {
+        bool isBelowWoundedThreshold(const MWWorld::Ptr& actor)
+        {
+            if (actor.isEmpty() || !actor.getClass().isActor())
+                return false;
+            const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
+            if (stats.isDead())
+                return false;
+            const float health = stats.getHealth().getCurrent();
+            const float maximum = stats.getHealth().getModified();
+            return maximum > 0.f && health > 0.f
+                && health < Settings::game().mBrutalNpcWoundedHealthFraction * maximum;
+        }
+    }
+
     bool isBrutalWoundedNpc(const MWWorld::Ptr& actor)
     {
         if (!Settings::game().mBrutalWoundedNpcs || actor.isEmpty() || !actor.getClass().isNpc()
             || actor == getPlayer())
             return false;
-        const CreatureStats& stats = actor.getClass().getCreatureStats(actor);
-        if (stats.isDead())
-            return false;
-        const float health = stats.getHealth().getCurrent();
-        const float maximum = stats.getHealth().getModified();
-        return maximum > 0.f && health > 0.f
-            && health < Settings::game().mBrutalNpcWoundedHealthFraction * maximum;
+        return isBelowWoundedThreshold(actor);
     }
 
     bool isBrutalClinchProtected(const MWWorld::Ptr& actor)
@@ -859,7 +869,7 @@ namespace MWMechanics
     }
 
     bool blockMeleeAttack(const MWWorld::Ptr& attacker, const MWWorld::Ptr& blocker, const MWWorld::Ptr& weapon,
-        float damage, float attackStrength, const osg::Vec3f& hitPosition, int contactPart)
+        float damage, float attackStrength, const osg::Vec3f& hitPosition, int contactPart, bool brutalPowered)
     {
         auto& blockerStats = blocker.getClass().getCreatureStats(blocker);
         const auto& attackerStats = attacker.getClass().getCreatureStats(attacker);
@@ -891,7 +901,11 @@ namespace MWMechanics
         const bool playerGuard = blocker == getPlayer() && (Settings::game().mPlayerActiveShieldBlock
             || (!carriesShield && Settings::game().mDarkMessiahSwordParry));
         if (!playerGuard && !npcGuard && !Settings::game().mBrutalMeleeGeometry)
+        {
+            if (brutalPowered && attacker == getPlayer() && blocker != getPlayer() && isBelowWoundedThreshold(blocker))
+                return false;
             return blockVanillaMeleeAttack(attacker, blocker, weapon, damage, attackStrength);
+        }
         if (!blocker.getClass().hasInventoryStore(blocker))
             return false;
 
@@ -928,6 +942,8 @@ namespace MWMechanics
             // A wounded NPC's guard gives way: Dark Messiah's WoundedParryBreakChance (0.5) for a
             // sword parry and WoundedBlockBreakChance (0.8) for a shield block.
             const bool wounded = npcGuard && isBrutalWoundedNpc(blocker);
+            const bool belowWounded = isBelowWoundedThreshold(blocker);
+            const bool adrenalineNpcBlock = brutalPowered && attacker == getPlayer() && npcGuard;
             const bool woundedGuardBreak = wounded && !isBrutalWeakMeleeStrike(attacker)
                 && Misc::Rng::rollClosedProbability(MWBase::Environment::get().getWorld()->getPrng())
                     < (blockerStats.mBrutalParry ? .5f : .8f);
@@ -935,31 +951,72 @@ namespace MWMechanics
             // full charge cost. The ensuing impact still drains the reserve.
             const bool chargeBreaksGuard = brutalGuardBreakingAttack(attacker, attackStrength)
                 && (npcGuard || (!timedPlayerGuard && !canAbsorbChargedAttack(blocker)));
-            if (chargeBreaksGuard || woundedGuardBreak)
+            if (chargeBreaksGuard || woundedGuardBreak || adrenalineNpcBlock)
             {
+                const bool adrenalineStopsOnGuard = adrenalineNpcBlock && !belowWounded;
+                const bool adrenalinePiercesWounded = adrenalineNpcBlock && belowWounded;
                 bool disarmed = false;
                 const auto world = MWBase::Environment::get().getWorld();
-                if (chargeBreaksGuard && attacker == getPlayer() && npcGuard && blockerStats.mBrutalParry
+                osg::Vec3f away = blocker.getRefData().getPosition().asVec3()
+                    - attacker.getRefData().getPosition().asVec3();
+                away.z() = 0.f;
+                if (away.normalize() < 1e-4f)
+                    away.set(0.f, 1.f, 0.f);
+                if (!adrenalinePiercesWounded && attacker == getPlayer() && npcGuard && blockerStats.mBrutalParry
                     && !carriesShield && Settings::game().mBrutalEquipmentPhysics
-                    && Misc::Rng::rollProbability(world->getPrng()) < (wounded ? .30f : .10f))
+                    && (adrenalineStopsOnGuard
+                        || (chargeBreaksGuard
+                            && Misc::Rng::rollProbability(world->getPrng()) < (wounded ? .30f : .10f))))
                 {
-                    osg::Vec3f away = blocker.getRefData().getPosition().asVec3()
-                        - attacker.getRefData().getPosition().asVec3();
-                    away.z() = 0.f;
-                    away.normalize();
-                    disarmed = world->disarmNpcWeapon(blocker, away * 155.f + osg::Vec3f(0, 0, 75.f));
+                    const osg::Vec3f disarmVel = adrenalineStopsOnGuard
+                        ? (away * 220.f + osg::Vec3f(0, 0, 105.f))
+                        : (away * 155.f + osg::Vec3f(0, 0, 75.f));
+                    disarmed = world->disarmNpcWeapon(blocker, disarmVel);
                     if (disarmed && world->isOnGround(blocker))
-                        world->addActorExternalVelocity(blocker, away * 90.f);
+                        world->addActorExternalVelocity(blocker, away * (adrenalineStopsOnGuard ? 120.f : 90.f));
+                }
+                if (adrenalineStopsOnGuard && !disarmed)
+                {
+                    if (carriesShield)
+                    {
+                        auto& inv = blocker.getClass().getInventoryStore(blocker);
+                        const auto shield = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+                        if (shield != inv.end() && shield->getType() == ESM::Armor::sRecordId)
+                        {
+                            int shieldHealth = shield->getClass().getItemHealth(*shield);
+                            shieldHealth -= std::min(shieldHealth, std::max(1, int(damage)));
+                            shield->getCellRef().setCharge(shieldHealth);
+                            if (shieldHealth == 0)
+                                inv.unequipItem(*shield);
+                            else if (Settings::game().mBrutalEquipmentPhysics)
+                            {
+                                const osg::Vec3f npcLeft(away.y(), -away.x(), 0.f);
+                                world->disarmNpcShield(
+                                    blocker, away * 140.f + npcLeft * 210.f + osg::Vec3f(0, 0, 120.f));
+                            }
+                        }
+                    }
+                    if (world->isOnGround(blocker))
+                        world->addActorExternalVelocity(blocker, away * 180.f);
                 }
                 spendBrutalBlockStamina(attacker, blocker, true);
                 openBrutalGuard(blocker);
+                if (adrenalineStopsOnGuard)
+                {
+                    blockerStats.mBrutalGuardBrokenUntil
+                        = std::max(blockerStats.mBrutalGuardBrokenUntil, now + 1.5);
+                    blockerStats.mBrutalGuardCooldownUntil
+                        = std::max(blockerStats.mBrutalGuardCooldownUntil, now + 1.5);
+                }
                 if (disarmed && MWBase::Environment::get().getMechanicsManager()->staggerActor(blocker,
                         "brutal_npc_disarmed"))
                     blockerStats.mBrutalParried = false;
                 if (Settings::game().mBrutalCombatSounds)
                     MWBase::Environment::get().getSoundManager()->playSound3D(blocker,
                         ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f);
-                return disarmed;
+                if (adrenalinePiercesWounded)
+                    return false;
+                return disarmed || adrenalineStopsOnGuard;
             }
         }
         if (playerGuard && blockerStats.mBrutalParry)
@@ -999,10 +1056,46 @@ namespace MWMechanics
             return false;
         if (adaptiveNpc && !npcGuard && brutalGuardBreakingAttack(attacker, attackStrength))
         {
+            const bool adrenalineStopsOnShield = brutalPowered && attacker == getPlayer()
+                && !isBelowWoundedThreshold(blocker);
             spendBrutalBlockStamina(attacker, blocker, true);
             openBrutalGuard(blocker);
+            if (adrenalineStopsOnShield)
+            {
+                const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                blockerStats.mBrutalGuardBrokenUntil
+                    = std::max(blockerStats.mBrutalGuardBrokenUntil, now + 1.5);
+                blockerStats.mBrutalGuardCooldownUntil
+                    = std::max(blockerStats.mBrutalGuardCooldownUntil, now + 1.5);
+                const auto world = MWBase::Environment::get().getWorld();
+                osg::Vec3f away = blocker.getRefData().getPosition().asVec3()
+                    - attacker.getRefData().getPosition().asVec3();
+                away.z() = 0.f;
+                if (away.normalize() < 1e-4f)
+                    away.set(0.f, 1.f, 0.f);
+                int shieldHealth = shield->getClass().getItemHealth(*shield);
+                shieldHealth -= std::min(shieldHealth, std::max(1, int(damage)));
+                shield->getCellRef().setCharge(shieldHealth);
+                if (shieldHealth == 0)
+                    inv.unequipItem(*shield);
+                else if (Settings::game().mBrutalEquipmentPhysics)
+                {
+                    const osg::Vec3f npcLeft(away.y(), -away.x(), 0.f);
+                    world->disarmNpcShield(
+                        blocker, away * 140.f + npcLeft * 210.f + osg::Vec3f(0, 0, 120.f));
+                }
+                if (world->isOnGround(blocker))
+                    world->addActorExternalVelocity(blocker, away * 180.f);
+                if (Settings::game().mBrutalCombatSounds)
+                    MWBase::Environment::get().getSoundManager()->playSound3D(blocker,
+                        ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f);
+                return true;
+            }
             return false;
         }
+        if (!activeBlock && brutalPowered && attacker == getPlayer() && blocker != getPlayer()
+            && isBelowWoundedThreshold(blocker))
+            return false;
         const MWWorld::Store<ESM::GameSetting>& gmst
             = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
         {
