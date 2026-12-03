@@ -567,14 +567,19 @@ namespace MWMechanics
         {
             auto& stats = blocker.getClass().getCreatureStats(blocker);
             const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+            const bool npcBlocker = blocker != getPlayer() && blocker.getClass().isNpc();
+            const double brokenDuration = npcBlocker ? 1.2 : 1.0;
             stats.mBrutalNpcGuardRequested = false;
             stats.mBrutalGuardUntil = 0.0;
-            stats.mBrutalGuardBrokenUntil = std::max(stats.mBrutalGuardBrokenUntil, now + 1.0);
-            stats.mBrutalGuardCooldownUntil = std::max(stats.mBrutalGuardCooldownUntil, now + 1.0);
+            stats.mBrutalGuardBrokenUntil = std::max(stats.mBrutalGuardBrokenUntil, now + brokenDuration);
+            stats.mBrutalGuardCooldownUntil = std::max(stats.mBrutalGuardCooldownUntil, now + brokenDuration);
             stats.mBrutalFastPressure = 0;
             stats.mBrutalParryResult = BrutalParry_Broken;
-            if (blocker != getPlayer())
+            if (npcBlocker)
+            {
                 stats.mBrutalParried = true;
+                BrutalStamina::delayNpcRecovery(stats.mBrutalStamina, now, BrutalStamina::NpcGuardBreakRecoveryDelay);
+            }
         }
 
         constexpr float heavyBlockStaminaFraction = 2.f / 9.f;
@@ -590,13 +595,23 @@ namespace MWMechanics
             return game.mBrutalStamina && game.mBrutalStaminaCombat;
         }
 
-        float defenderBlockStaminaCost(const MWWorld::Ptr& blocker, float fraction, bool melee = true)
+        float defenderBlockStaminaCost(
+            const MWWorld::Ptr& blocker, float fraction, bool melee = true, bool heavy = false)
         {
             const auto& game = Settings::game();
+            const bool npcBlocker = blocker != getPlayer() && blocker.getClass().isNpc();
+            const float blockSkill = blocker.getClass().getSkill(blocker, ESM::Skill::Block);
+            if (game.mBrutalEnabled && brutalCombatStaminaEnabled() && melee && heavy && npcBlocker)
+            {
+                return blockStaminaCost(
+                           blocker.getClass().getCreatureStats(blocker).getFatigue(),
+                           BrutalStamina::NpcHeavyShieldBlockFraction)
+                    * BrutalStamina::npcHeavyShieldBlockMultiplier(blockSkill);
+            }
             float multiplier = game.mBrutalEnabled && brutalCombatStaminaEnabled()
-                ? BrutalStamina::blockSkillMultiplier(blocker.getClass().getSkill(blocker, ESM::Skill::Block))
+                ? BrutalStamina::blockSkillMultiplier(blockSkill)
                 : 1.f;
-            if (game.mBrutalEnabled && melee && blocker != getPlayer() && blocker.getClass().isNpc())
+            if (game.mBrutalEnabled && melee && npcBlocker)
                 multiplier *= .85f;
             return blockStaminaCost(blocker.getClass().getCreatureStats(blocker).getFatigue(), fraction) * multiplier;
         }
@@ -607,6 +622,14 @@ namespace MWMechanics
                 return true;
             return blocker.getClass().getCreatureStats(blocker).getFatigue().getCurrent()
                 >= defenderBlockStaminaCost(blocker, heavyBlockStaminaFraction);
+        }
+
+        bool canAbsorbNpcChargedShield(const MWWorld::Ptr& blocker)
+        {
+            if (!brutalCombatStaminaEnabled())
+                return false;
+            return blocker.getClass().getCreatureStats(blocker).getFatigue().getCurrent()
+                >= defenderBlockStaminaCost(blocker, BrutalStamina::NpcHeavyShieldBlockFraction, true, true);
         }
 
         // Impacts against a guard cost more to deliver than to absorb. Fractions of
@@ -634,10 +657,13 @@ namespace MWMechanics
             const bool godmode = player && MWBase::Environment::get().getWorld()->getGodModeState();
             // A staff/spear sweep can meet several guards in one stroke. Its
             // attacker pays once, while each contacted guard pays its own cost.
+            const bool npcBlocker = blocker != getPlayer() && blocker.getClass().isNpc();
             if (!progressive || !stamina.mGuardCostPaid)
             {
                 float fraction = heavy ? 3.f / 9.f : 2.f / 9.f;
-                if (progressive && activeGuard && !heavy && !godmode)
+                if (heavy && progressive && activeGuard && npcBlocker)
+                    fraction = BrutalStamina::PlayerHeavyBlockedFraction;
+                else if (progressive && activeGuard && !heavy && !godmode)
                     fraction = BrutalStamina::blockedFastFraction(stamina,
                         MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime());
                 const float guardCost = blockStaminaCost(attackerStats.getFatigue(), fraction);
@@ -653,8 +679,20 @@ namespace MWMechanics
             }
             if (!timedParry && !isBrutalWeakMeleeStrike(attacker))
             {
-                spend(blocker, defenderBlockStaminaCost(blocker, heavy ? heavyBlockStaminaFraction : 1.f / 9.f));
-                if (blocker.getClass().getCreatureStats(blocker).getFatigue().getCurrent() <= 0.f)
+                const float blockerFraction = heavy
+                    ? (npcBlocker ? BrutalStamina::NpcHeavyShieldBlockFraction : heavyBlockStaminaFraction)
+                    : 1.f / 9.f;
+                spend(blocker, defenderBlockStaminaCost(blocker, blockerFraction, true, heavy));
+                auto& blockerStats = blocker.getClass().getCreatureStats(blocker);
+                if (npcBlocker)
+                {
+                    const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+                    BrutalStamina::delayNpcRecovery(
+                        blockerStats.mBrutalStamina, now, BrutalStamina::NpcBlockHitRecoveryDelay);
+                    if (heavy)
+                        blockerStats.mBrutalLastHeavyGuardHitAt = now;
+                }
+                if (blockerStats.getFatigue().getCurrent() <= 0.f)
                     openBrutalGuard(blocker);
             }
         }
@@ -875,14 +913,23 @@ namespace MWMechanics
         const auto& attackerStats = attacker.getClass().getCreatureStats(attacker);
         const bool adaptiveNpc = blocker.getClass().isNpc() && blocker != getPlayer()
             && Settings::game().mDarkMessiahNpcCombat;
-        if (adaptiveNpc && attacker == getPlayer() && attackerStats.mBrutalFastStrike && !weapon.isEmpty())
+        if (adaptiveNpc && attacker == getPlayer() && !weapon.isEmpty())
         {
             const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
-            blockerStats.mBrutalFastPressure = now - blockerStats.mBrutalLastFastPressureAt <= 1.8
-                ? std::min(3, blockerStats.mBrutalFastPressure + 1) : 1;
-            blockerStats.mBrutalLastFastPressureAt = now;
-            if (blockerStats.mBrutalFastPressure == 2)
-                blockerStats.mBrutalGuardReactAt = now + .12;
+            if (attackerStats.mBrutalFastStrike)
+            {
+                blockerStats.mBrutalFastPressure = now - blockerStats.mBrutalLastFastPressureAt <= 1.8
+                    ? std::min(3, blockerStats.mBrutalFastPressure + 1) : 1;
+                blockerStats.mBrutalLastFastPressureAt = now;
+                if (blockerStats.mBrutalFastPressure == 2)
+                    blockerStats.mBrutalGuardReactAt = now + .12;
+            }
+            else if (brutalGuardBreakingAttack(attacker, attackStrength))
+            {
+                blockerStats.mBrutalHeavyPressure = now - blockerStats.mBrutalLastHeavyPressureAt <= 6.0
+                    ? std::min(3, blockerStats.mBrutalHeavyPressure + 1) : 1;
+                blockerStats.mBrutalLastHeavyPressureAt = now;
+            }
         }
         bool carriesShield = false;
         if (blocker.getClass().hasInventoryStore(blocker))
@@ -949,8 +996,14 @@ namespace MWMechanics
                     < (blockerStats.mBrutalParry ? .5f : .8f);
             // A timed player guard can deflect even when it cannot pay the
             // full charge cost. The ensuing impact still drains the reserve.
+            // An adaptive NPC's raised shield absorbs an ordinary charged strike
+            // while it holds enough stamina; sword parries, adrenaline blows, and
+            // exhausted/wounded guards still break cleanly.
+            const bool npcShieldBlock = npcGuard && carriesShield && !blockerStats.mBrutalParry;
+            const bool npcCanAbsorbCharged
+                = npcShieldBlock && !brutalPowered && !wounded && canAbsorbNpcChargedShield(blocker);
             const bool chargeBreaksGuard = brutalGuardBreakingAttack(attacker, attackStrength)
-                && (npcGuard || (!timedPlayerGuard && !canAbsorbChargedAttack(blocker)));
+                && (npcGuard ? !npcCanAbsorbCharged : (!timedPlayerGuard && !canAbsorbChargedAttack(blocker)));
             if (chargeBreaksGuard || woundedGuardBreak || adrenalineNpcBlock)
             {
                 const bool adrenalineStopsOnGuard = adrenalineNpcBlock && !belowWounded;

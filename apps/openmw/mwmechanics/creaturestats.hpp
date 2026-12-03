@@ -191,6 +191,9 @@ namespace MWMechanics
         // not the player's input; none of these decisions survives a saved game.
         int mBrutalFastPressure = 0;
         double mBrutalLastFastPressureAt = -1e9;
+        int mBrutalHeavyPressure = 0;
+        double mBrutalLastHeavyPressureAt = -1e9;
+        double mBrutalLastHeavyGuardHitAt = -1e9;
         double mBrutalGuardReactAt = 0.0;
         bool mBrutalNpcGuardRequested = false;
         bool mBrutalMissileAimed = false;

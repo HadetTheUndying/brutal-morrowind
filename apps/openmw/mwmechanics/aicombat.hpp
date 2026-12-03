@@ -91,7 +91,9 @@ namespace MWMechanics
         float mDmBlockAttackCooldown = 0.f;
         float mDmGuardBreakerCooldown = 0.f;
         float mDmKickDodgeCooldown = 0.f;
+        float mDmChargeInterruptCooldown = 0.f;
         float mDmTargetAttackHoldTime = 0.f;
+        float mDmChargeReactThreshold = 0.f;
         int mDmLastMove = 0; // 1=chop, 2=slash, 3=thrust, 4=right, 5=fast, 6=bash, 7=kick, 8=block_attack
         int mDmGuardBlocksAtStart = 0;
         int mDmGuardBlocksChecked = 0;
@@ -99,6 +101,7 @@ namespace MWMechanics
         bool mDmSawTargetAttack = false;
         bool mDmSawTargetKick = false;
         bool mDmSawTargetCharge = false;
+        bool mDmChargeGuard = false;
         bool mDmBackstep = false; // owns the timed melee retreat, not a ranged actor's backing up
         BrutalCounter::State mDmCounter;
         MWWorld::SafePtr mDmCounterTarget;

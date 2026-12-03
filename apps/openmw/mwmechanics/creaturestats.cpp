@@ -641,6 +641,9 @@ namespace MWMechanics
         mBrutalSlideBlend = 0.f;
         mBrutalFastPressure = 0;
         mBrutalLastFastPressureAt = -1e9;
+        mBrutalHeavyPressure = 0;
+        mBrutalLastHeavyPressureAt = -1e9;
+        mBrutalLastHeavyGuardHitAt = -1e9;
         mBrutalGuardReactAt = mBrutalGuardUntil = mBrutalGuardCooldownUntil = mBrutalGuardBrokenUntil = 0.;
         mBrutalNpcGuardRequested = mBrutalGuardBreakingAttack = mBrutalBlockAttackBracing = false;
         mBrutalGuardBlocks = mBrutalKicksTaken = mBrutalBlockedByTarget = 0;

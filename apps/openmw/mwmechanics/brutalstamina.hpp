@@ -10,6 +10,18 @@ namespace MWMechanics::BrutalStamina
     constexpr float ExhaustionReserve = .15f;
     constexpr float ExhaustedDamageMultiplier = .25f;
     constexpr float JumpBaseFraction = .5f / 9.f;
+    // Adaptive NPC combat stamina: slower regen and longer impact pauses than the player
+    // so sustained pressure still breaks guards, while preventing 30-second vanilla stalls.
+    constexpr float NpcRegenFraction = 0.038f;
+    constexpr double NpcAttackRecoveryDelay = 0.60;
+    constexpr double NpcBlockHitRecoveryDelay = 1.10;
+    constexpr double NpcGuardBreakRecoveryDelay = 1.60;
+    constexpr float NpcGuardHoldRegenBase = 0.15f;
+    constexpr float NpcGuardHoldRegenBlockDiv = 1000.f;
+    constexpr float NpcHeavyShieldBlockFraction = 4.5f / 9.f;
+    constexpr float NpcHeavyBlockSkillFloor = 0.82f;
+    constexpr float PlayerHeavyBlockedFraction = 2.f / 9.f;
+    constexpr float NpcChargeGuardMinStaminaFraction = 0.22f;
 
     // Runtime only: an interrupted action or a saved game never owns an attack queue.
     struct State
@@ -51,6 +63,21 @@ namespace MWMechanics::BrutalStamina
     inline float blockSkillMultiplier(float skill)
     {
         return 1.25f - .005f * std::clamp(skill, 0.f, 100.f);
+    }
+
+    inline float npcHeavyShieldBlockMultiplier(float skill)
+    {
+        return std::max(NpcHeavyBlockSkillFloor, blockSkillMultiplier(skill));
+    }
+
+    inline float npcGuardHoldRegenMultiplier(float blockSkill)
+    {
+        return NpcGuardHoldRegenBase + std::clamp(blockSkill, 0.f, 100.f) / NpcGuardHoldRegenBlockDiv;
+    }
+
+    inline void delayNpcRecovery(State& state, double now, double delay)
+    {
+        state.mRecoveryUntil = std::max(state.mRecoveryUntil, now + delay);
     }
 
     inline float jumpFraction(float acrobatics, float normalizedEncumbrance)

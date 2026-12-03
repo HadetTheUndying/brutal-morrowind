@@ -963,26 +963,42 @@ namespace MWMechanics
         const bool brutalStamina = game.mBrutalEnabled && game.mBrutalStamina;
         const bool brutalCombat = brutalStamina && game.mBrutalStaminaCombat;
         const bool brutalRegen = player && brutalStamina && game.mBrutalStaminaRegen;
+        const bool npcBrutalRegen = !player && ptr.getClass().isNpc() && brutalStamina && game.mBrutalStaminaRegen
+            && game.mDarkMessiahNpcCombat && fatigue.getCurrent() >= 0.f;
         const bool brutalSprint = player && brutalStamina && game.mBrutalStaminaSprint;
         const bool spendingSprintFatigue = sprinting && !sliding && brutalSprint && game.mKineticPlayerMovement
             && !MWBase::Environment::get().getWorld()->getGodModeState();
 
         float recoveryDuration = duration;
-        if (brutalCombat || brutalRegen)
+        if (brutalCombat || brutalRegen || npcBrutalRegen)
         {
             const auto actor = mIndex.find(ptr.mRef);
             const bool attacking = !attacksPaused && actor != mIndex.end()
                 && actor->second->getCharacterController().isBrutalMeleeAttackActive();
             const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
-            const float gatedDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking, now, duration);
-            if (brutalRegen)
+            if (npcBrutalRegen)
             {
-                recoveryDuration = gatedDuration;
-                if (sliding)
+                if (attacking)
                 {
-                    stats.mBrutalStamina.mRecoveryUntil
-                        = std::max(stats.mBrutalStamina.mRecoveryUntil, now + BrutalStamina::RecoveryDelay);
+                    BrutalStamina::delayNpcRecovery(stats.mBrutalStamina, now, BrutalStamina::NpcAttackRecoveryDelay);
                     recoveryDuration = 0.f;
+                }
+                else
+                    recoveryDuration = static_cast<float>(
+                        std::clamp(now - stats.mBrutalStamina.mRecoveryUntil, 0., static_cast<double>(duration)));
+            }
+            else
+            {
+                const float gatedDuration = BrutalStamina::recoveryDuration(stats.mBrutalStamina, attacking, now, duration);
+                if (brutalRegen)
+                {
+                    recoveryDuration = gatedDuration;
+                    if (sliding)
+                    {
+                        stats.mBrutalStamina.mRecoveryUntil
+                            = std::max(stats.mBrutalStamina.mRecoveryUntil, now + BrutalStamina::RecoveryDelay);
+                        recoveryDuration = 0.f;
+                    }
                 }
             }
             if (player && brutalCombat && !MWBase::Environment::get().getWorld()->getGodModeState())
@@ -1028,12 +1044,24 @@ namespace MWMechanics
             const float blockSkill = std::clamp(cls.getSkill(ptr, ESM::Skill::Block), 0.f, 100.f);
             duration *= .25f + blockSkill / 600.f;
         }
+        else if (npcBrutalRegen && stats.mBrutalNpcGuardRequested && stats.mBrutalBlockRaised)
+        {
+            duration *= BrutalStamina::npcGuardHoldRegenMultiplier(cls.getSkill(ptr, ESM::Skill::Block));
+        }
 
         const float regenFraction = game.mPlayerFatigueRegenFraction;
         if (regenFraction > 0.f && player && (!brutalStamina || game.mBrutalStaminaRegen))
         {
             const float regenBonus = brutalRegen ? athleticsBonus : 0.f;
             const float recovered = regenFraction * (1.f + regenBonus) * fatigue.getModified() * duration;
+            fatigue.setCurrent(std::min(fatigue.getModified(), fatigue.getCurrent() + recovered));
+            stats.setFatigue(fatigue);
+            return;
+        }
+
+        if (npcBrutalRegen)
+        {
+            const float recovered = BrutalStamina::NpcRegenFraction * fatigue.getModified() * duration;
             fatigue.setCurrent(std::min(fatigue.getModified(), fatigue.getCurrent() + recovered));
             stats.setFatigue(fatigue);
             return;
