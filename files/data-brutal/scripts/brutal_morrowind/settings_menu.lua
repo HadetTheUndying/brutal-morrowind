@@ -53,7 +53,7 @@ for _,key in ipairs({
     'kickEnabled','kickAlwaysRagdoll','slideEnabled','activeBlockEnabled','shieldBashEnabled','parryEnabled',
     'clinchEnabled','attackCombosEnabled','fastAttacksEnabled','swapSideAttacks','wallBounceEnabled','npcAiTweaks','npcStagger','woundedNpcs','npcFlee','npcWeaponPickup','hitRecovery',
     'adrenalineEnabled','finisherEnabled','groundFinisherEnabled','backstabEnabled','groundFinisherHealth',
-    'superKickEnabled','slowMotionEnabled','dismemberment','normalDismembermentChance','damageFlash','lowHealthVignette','bloodEffects','sparkEffects',
+    'superKickEnabled','slowMotionEnabled','dismemberment','normalDismembermentChance','fastAttackDismemberment','damageFlash','lowHealthVignette','bloodEffects','sparkEffects',
     'bloodDecals','weaponBlood','worldBlood','combatSounds','heroVoice','adrenalineHudEnabled','adrenalineFxEnabled','slideFxEnabled','clinchFxEnabled',
 }) do
     if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' or key=='normalDismembermentChance' then

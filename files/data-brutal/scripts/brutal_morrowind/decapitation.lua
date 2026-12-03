@@ -31,7 +31,8 @@ local function eligible(attack, aliveBefore, deadAfter, victimIsNpc, victimIsPla
         or attack.brutalGroundFinisher == true
         or attack.brutalKick == true
         or attack.brutalBash
-        or (not powered and (attack.brutalCharged ~= true or attack.brutalWeak == true))
+        or (not powered and (attack.brutalWeak == true
+            or (attack.brutalCharged ~= true and settings.get('fastAttackDismemberment') ~= true)))
         or attack.brutalAttackType ~= (kind or 'slash') or not hit
         or attack.sourceType ~= 'melee' or ((attack.damage or {}).health or 0) <= 0
         or not attack.attacker or not attack.attacker:isValid()

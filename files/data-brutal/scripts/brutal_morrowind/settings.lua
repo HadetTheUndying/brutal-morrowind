@@ -63,7 +63,8 @@ local DEFAULTS={
     superKickEnabled=true,
     slowMotionEnabled=true,
     dismemberment=true,
-    normalDismembermentChance=15,
+    normalDismembermentChance=30,
+    fastAttackDismemberment=false,
     bloodEffects=true,
     sparkEffects=true,
     damageFlash=true,
@@ -196,6 +197,7 @@ local function refresh()
     end
     deriveRagdoll(mode);deriveRagdoll(effective)
     if not effective.ragdollEnabled then effective.dismemberment=false end
+    if not effective.dismemberment then effective.fastAttackDismemberment=false end
     if not effective.ragdollEnabled or not effective.kickEnabled then effective.kickAlwaysRagdoll=false end
     -- The hero's voice is part of the Dark Messiah sounds and has its own switch.
     if not effective.combatSounds then effective.heroVoice=false end
