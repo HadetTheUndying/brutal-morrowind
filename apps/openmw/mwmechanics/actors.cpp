@@ -39,6 +39,7 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwmechanics/aibreathe.hpp"
+#include "../mwmechanics/difficultyscaling.hpp"
 
 
 #include "../mwrender/vismask.hpp"
@@ -1061,7 +1062,8 @@ namespace MWMechanics
 
         if (npcBrutalRegen)
         {
-            const float recovered = BrutalStamina::NpcRegenFraction * fatigue.getModified() * duration;
+            const float recovered = BrutalStamina::NpcRegenFraction * BrutalDifficulty::aiStaminaRegenScale()
+                * fatigue.getModified() * duration;
             fatigue.setCurrent(std::min(fatigue.getModified(), fatigue.getCurrent() + recovered));
             stats.setFatigue(fatigue);
             return;

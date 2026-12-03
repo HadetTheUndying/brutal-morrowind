@@ -140,14 +140,40 @@ local function weaponSkillDamageMultiplier(skill)
     return 1 + 0.20 * (2 * t - t * t)
 end
 
-interface.adjustDamageForDifficulty = function(attack)
-    previous.adjustDamageForDifficulty(attack)
+-- Keep in sync with MWMechanics::BrutalDifficulty in apps/openmw/mwmechanics/difficultyscaling.hpp.
+local DIFF_MIN, DIFF_MAX = -100, 100
+local DIFF_EASY_OUT_BONUS, DIFF_EASY_IN_REDUCTION = 0.15, 0.20
+local DIFF_HARD_OUT_REDUCTION, DIFF_HARD_IN_BONUS = 0.25, 1.25
+
+local function brutalDifficultyMultiplier(attacker, defendant)
+    local attackerIsPlayer = (attacker ~= nil and types.Player.objectIsInstance(attacker)) == true
+    local defendantIsPlayer = (defendant ~= nil and types.Player.objectIsInstance(defendant)) == true
+    if attackerIsPlayer == defendantIsPlayer then return 1 end
+    local raw = math.max(DIFF_MIN, math.min(DIFF_MAX, core.getGameDifficulty()))
+    local term = raw * 0.01
+    if defendantIsPlayer then
+        return term >= 0 and (1 + DIFF_HARD_IN_BONUS * term) or (1 + DIFF_EASY_IN_REDUCTION * term)
+    end
+    return term >= 0 and (1 - DIFF_HARD_OUT_REDUCTION * term) or (1 - DIFF_EASY_OUT_BONUS * term)
+end
+
+interface.adjustDamageForDifficulty = function(attack, defendant)
+    local target = defendant or self
     local multiplier = rangedDamageMultiplier[attack.brutalRangedZone]
     if attack.brutalWeaponDamageSkill then
         multiplier = (multiplier or 1) * weaponSkillDamageMultiplier(attack.brutalWeaponDamageSkill)
     end
-    if multiplier and attack.damage and attack.damage.health then
-        attack.damage.health = attack.damage.health * multiplier
+    if settings.get('enabled') then
+        if attack.damage and attack.damage.health then
+            local preDifficulty = attack.damage.health * (multiplier or 1)
+            attack.brutalPreDifficultyDamage = preDifficulty
+            attack.damage.health = preDifficulty * brutalDifficultyMultiplier(attack.attacker, target)
+        end
+    else
+        previous.adjustDamageForDifficulty(attack, target)
+        if multiplier and attack.damage and attack.damage.health then
+            attack.damage.health = attack.damage.health * multiplier
+        end
     end
     -- Apply lethal damage after armor and difficulty so the normal hit owns the
     -- kill, including attribution, ragdoll, and the equipment drop.
@@ -157,9 +183,9 @@ interface.adjustDamageForDifficulty = function(attack)
     if (ranged or ((ground or powered) and attack.sourceType == 'melee'))
         and attack.successful and not attack.brutalBlocked and attack.attacker and attack.attacker:isValid()
         and types.Player.objectIsInstance(attack.attacker)
-        and not types.Player.objectIsInstance(self)
-        and not types.Actor.isDead(self) and attack.damage and (ground or ranged or (attack.damage.health or 0)>0) then
-        attack.damage.health=math.max(attack.damage.health or 0,types.Actor.stats.dynamic.health(self).current)
+        and not types.Player.objectIsInstance(target)
+        and not types.Actor.isDead(target) and attack.damage and (ground or ranged or (attack.damage.health or 0)>0) then
+        attack.damage.health=math.max(attack.damage.health or 0,types.Actor.stats.dynamic.health(target).current)
     end
 end
 
@@ -248,9 +274,14 @@ return {
         BrutalHitApplied = function(data)
             local damage = data.actualHealthDamage or 0
             local attack = data.attack
+            -- Evaluate Dark Messiah heavy stagger against post-armor, pre-difficulty
+            -- health damage so moving the difficulty slider never introduces binary
+            -- stagger cliffs on Hard or fast-tap stunlocks on Easy.
+            local staggerDamage = (settings.get('enabled') and attack and type(attack.brutalPreDifficultyDamage) == 'number')
+                and attack.brutalPreDifficultyDamage or damage
             if data.allowHitReaction ~= false and not (attack and attack.brutalWeak) and settings.get('npcStagger') and hasStagger and stagger and damage > 0 and not data.deadAfter
                 and not types.Player.objectIsInstance(self)
-                and damage >= HEAVY_HIT_FRACTION * types.Actor.stats.dynamic.health(self).base then
+                and staggerDamage >= HEAVY_HIT_FRACTION * types.Actor.stats.dynamic.health(self).base then
                 local light = types.NPC.objectIsInstance(self) and attack and attack.sourceType == 'melee'
                     and not attack.brutalCharged and not attack.brutalKick and not attack.brutalBash
                     and attack.attacker and types.Player.objectIsInstance(attack.attacker)

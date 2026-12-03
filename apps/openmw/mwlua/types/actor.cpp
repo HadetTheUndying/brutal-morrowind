@@ -1643,7 +1643,7 @@ namespace MWLua
                 sol::table attack = context.sol().create_table();
                 for (const char* field : { "attacker", "weapon", "sourceType", "successful", "brutalAttackId",
                          "brutalGroundFinisher", "brutalPowered", "brutalBlocked", "brutalAttackType", "brutalWeak", "brutalCharged",
-                         "brutalKick", "brutalBash",
+                         "brutalPreDifficultyDamage", "brutalKick", "brutalBash",
                          "brutalShieldRush", "brutalHeadHit", "brutalWaistHit", "brutalSlideAttack", "brutalLegHit",
                          "brutalLegsAllowed", "brutalClosestArm", "brutalImpactDirection", "brutalAimDirection" })
                     attack[field] = options.get<sol::object>(field);

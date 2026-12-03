@@ -19,6 +19,7 @@
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/aifollow.hpp"
+#include "../mwmechanics/difficultyscaling.hpp"
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/spellresistance.hpp"
 #include "../mwmechanics/spellutil.hpp"
@@ -733,7 +734,11 @@ namespace MWMechanics
                         modDynamicStat(target, targetStat, -effect.mMagnitude);
                     else
                     {
-                        adjustDynamicStat(target, targetStat, -effect.mMagnitude,
+                        float magnitude = effect.mMagnitude;
+                        if (targetStat == Stats::Health && Settings::game().mBrutalEnabled
+                            && !caster.isEmpty() && caster != target && caster.getClass().isActor())
+                            magnitude = scaleDamage(magnitude, caster, target);
+                        adjustDynamicStat(target, targetStat, -magnitude,
                             targetStat == Stats::Fatigue && Settings::game().mUncappedDamageFatigue);
                         if (targetStat == Stats::Health)
                             receivedMagicDamage = affectedHealth = true;
@@ -895,10 +900,14 @@ namespace MWMechanics
                     return ESM::ActiveEffect::Flag_Remove;
                 else
                 {
-                    adjustDynamicStat(target, Stats::Health, -effect.mMagnitude);
+                    float magnitude = effect.mMagnitude;
+                    if (Settings::game().mBrutalEnabled && !caster.isEmpty() && caster != target
+                        && caster.getClass().isActor())
+                        magnitude = scaleDamage(magnitude, caster, target);
+                    adjustDynamicStat(target, Stats::Health, -magnitude);
                     if (!caster.isEmpty())
                     {
-                        adjustDynamicStat(caster, Stats::Health, effect.mMagnitude);
+                        adjustDynamicStat(caster, Stats::Health, magnitude);
                     }
                     receivedMagicDamage = affectedHealth = true;
                 }

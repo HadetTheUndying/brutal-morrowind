@@ -36,6 +36,7 @@
 #include "character.hpp"
 #include "combat.hpp"
 #include "creaturestats.hpp"
+#include "difficultyscaling.hpp"
 #include "movement.hpp"
 #include "npcstats.hpp"
 #include "pathgrid.hpp"
@@ -1804,15 +1805,16 @@ namespace MWMechanics
                         }
                         if (characterController.startBrutalNpcAction(picked.action, target))
                         {
+                            const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
                             if (picked.action == BrutalNpcAction::BlockAttack)
-                                mDmBlockAttackCooldown = 4.5f;
+                                mDmBlockAttackCooldown = 4.5f * cadenceScale;
                             else if (picked.action == BrutalNpcAction::ShieldBash
                                 || picked.action == BrutalNpcAction::MeleeKick)
-                                mDmGuardBreakerCooldown = 2.6f;
+                                mDmGuardBreakerCooldown = 2.6f * cadenceScale;
                             mDmLastMove = picked.moveId;
-                            mAttackCooldown = (picked.action == BrutalNpcAction::ShieldBash
+                            mAttackCooldown = ((picked.action == BrutalNpcAction::ShieldBash
                                 || picked.action == BrutalNpcAction::MeleeKick)
-                                ? 0.40f : (mDmBerserk ? 0.6f : 1.6f);
+                                ? 0.40f : (mDmBerserk ? 0.6f : 1.6f)) * cadenceScale;
                             stopAttack();
                             stopCombatMove();
                             startedGuardCounter = true;
@@ -1839,7 +1841,9 @@ namespace MWMechanics
                         || dropChargeGuard || dropFastGuard)
                     {
                         stats.mBrutalNpcGuardRequested = false;
-                        const double guardCooldown = mDmMissileGuard ? .25 : (mDmChargeGuard ? 3.0 : .8);
+                        const double cdScale = (target == getPlayer())
+                            ? static_cast<double>(BrutalDifficulty::aiGuardCooldownScale()) : 1.0;
+                        const double guardCooldown = mDmMissileGuard ? .25 : (mDmChargeGuard ? (3.0 * cdScale) : .8);
                         stats.mBrutalGuardCooldownUntil
                             = std::max(stats.mBrutalGuardCooldownUntil, now + guardCooldown);
                         mDmMissileGuard = false;
@@ -1898,6 +1902,7 @@ namespace MWMechanics
                 mDmChargeReactThreshold = 0.47f + 0.26f * u;
             else
                 mDmChargeReactThreshold = 0.55f + 0.30f * u; // optimal first charges land before the block
+            mDmChargeReactThreshold *= BrutalDifficulty::aiChargeThresholdScale();
         }
 
         const bool hasDodgeClips = characterController.hasBrutalNpcAction(BrutalNpcAction::DodgeLeft)
@@ -1916,13 +1921,14 @@ namespace MWMechanics
             mDmSawTargetKick = true;
             // DM kick-spam adaptation: ignores DodgeDelay, strictly bans backstep, escalates per kick (20s decay).
             const float skillScale = npcDodgeSkillScale(actor);
-            const float initChance = std::clamp(0.20f * skillScale, 0.15f, 0.45f);
-            const float addChance = std::clamp(0.30f * skillScale, 0.25f, 0.45f);
+            const float reactScale = BrutalDifficulty::aiReactivityScale();
+            const float initChance = std::clamp(0.20f * skillScale * reactScale, 0.14f, 0.52f);
+            const float addChance = std::clamp(0.30f * skillScale * reactScale, 0.22f, 0.52f);
             const float kickChance = std::min(1.0f, initChance + addChance * static_cast<float>(recentKicks));
             if (Misc::Rng::rollClosedProbability(prng) < kickChance
                 && tryStartBrutalNpcDodge(actor, target, characterController, mDmBerserk, true, false))
             {
-                mDmKickDodgeCooldown = 1.15f;
+                mDmKickDodgeCooldown = 1.15f * BrutalDifficulty::aiGuardCooldownScale();
                 dodged = true;
             }
         }
@@ -1935,7 +1941,9 @@ namespace MWMechanics
             const int recentHeavy = (now - stats.mBrutalLastHeavyPressureAt <= 6.0) ? stats.mBrutalHeavyPressure : 0;
             const float blockSkill = std::clamp(actor.getClass().getSkill(actor, ESM::Skill::Block), 0.f, 100.f);
             const float blkFactor = 0.55f + 0.65f * (blockSkill / 100.f);
-            float reactChance = std::min(0.82f, 0.50f * blkFactor + 0.16f * static_cast<float>(std::min(2, recentHeavy)));
+            float reactChance = std::min(0.86f,
+                (0.50f * blkFactor + 0.16f * static_cast<float>(std::min(2, recentHeavy)))
+                    * BrutalDifficulty::aiReactivityScale());
             const bool wounded = isBrutalWoundedNpc(actor);
             if (wounded)
                 reactChance *= 0.35f;
@@ -1989,9 +1997,10 @@ namespace MWMechanics
                     if (interruptAction != BrutalNpcAction::None
                         && characterController.startBrutalNpcAction(interruptAction, target))
                     {
-                        mDmChargeInterruptCooldown = 3.0f;
+                        mDmChargeInterruptCooldown = 3.0f * BrutalDifficulty::aiGuardCooldownScale();
                         mDmLastMove = moveId;
-                        mAttackCooldown = (interruptAction == BrutalNpcAction::AttackFast) ? 0.8f : 0.45f;
+                        mAttackCooldown = ((interruptAction == BrutalNpcAction::AttackFast) ? 0.8f : 0.45f)
+                            * BrutalDifficulty::aiAttackCadenceScale();
                         BrutalStamina::delayNpcRecovery(stats.mBrutalStamina, now, BrutalStamina::NpcAttackRecoveryDelay);
                         stopAttack();
                         stopCombatMove();
@@ -1999,10 +2008,11 @@ namespace MWMechanics
                 }
                 else if (canMeleeDodge && mDmDodgeCooldown <= 0.f && mDmPreventiveTimer <= 0.f)
                 {
-                    mDmPreventiveTimer = DmDodgeDelay;
+                    const float dodgeCd = DmDodgeDelay * BrutalDifficulty::aiGuardCooldownScale();
+                    mDmPreventiveTimer = dodgeCd;
                     if (tryStartBrutalNpcDodge(actor, target, characterController, mDmBerserk, false, true))
                     {
-                        mDmDodgeCooldown = DmDodgeDelay;
+                        mDmDodgeCooldown = dodgeCd;
                         dodged = true;
                     }
                 }
@@ -2013,11 +2023,12 @@ namespace MWMechanics
         {
             const float skillScale = npcDodgeSkillScale(actor);
             mDmSawTargetAttack = true;
-            const float dodgeChance = std::clamp(DmDodgeChance * skillScale, 0.25f, 0.72f);
+            const float dodgeChance = std::clamp(
+                DmDodgeChance * skillScale * BrutalDifficulty::aiReactivityScale(), 0.22f, 0.78f);
             if (Misc::Rng::rollClosedProbability(prng) < dodgeChance
                 && tryStartBrutalNpcDodge(actor, target, characterController, mDmBerserk, false, true))
             {
-                mDmDodgeCooldown = DmDodgeDelay;
+                mDmDodgeCooldown = DmDodgeDelay * BrutalDifficulty::aiGuardCooldownScale();
                 dodged = true;
             }
         }
@@ -2158,12 +2169,13 @@ namespace MWMechanics
                         }
                         if (gb != BrutalNpcAction::None && characterController.startBrutalNpcAction(gb, target))
                         {
+                            const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
                             mDmLastMove = moveId;
                             mDmTargetGuardTime = 0.f;
-                            mDmGuardBreakerCooldown = 2.6f;
+                            mDmGuardBreakerCooldown = 2.6f * cadenceScale;
                             // Short follow-up pause so the NPC capitalizes on the broken guard.
-                            mAttackCooldown = wantGuardBreak ? 0.35f
-                                : (mDmBerserk ? 0.45f : 1.35f);
+                            mAttackCooldown = (wantGuardBreak ? 0.35f
+                                : (mDmBerserk ? 0.45f : 1.35f)) * cadenceScale;
                             return;
                         }
                     }
@@ -2175,9 +2187,10 @@ namespace MWMechanics
                         && Misc::Rng::rollClosedProbability(prng) < (mDmLastMove == 8 ? 0.10f : 0.45f)
                         && characterController.startBrutalNpcAction(BrutalNpcAction::BlockAttack, target))
                     {
+                        const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
                         mDmLastMove = 8;
-                        mDmBlockAttackCooldown = 4.5f;
-                        mAttackCooldown = mDmBerserk ? 0.6f : 1.8f;
+                        mDmBlockAttackCooldown = 4.5f * cadenceScale;
+                        mAttackCooldown = (mDmBerserk ? 0.6f : 1.8f) * cadenceScale;
                         return;
                     }
 
@@ -2224,9 +2237,11 @@ namespace MWMechanics
                                 ? BrutalNpcAction::AttackRight : BrutalNpcAction::AttackFast;
                             if (characterController.startBrutalNpcAction(act, target))
                             {
+                                const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
                                 mDmLastMove = picked;
-                                mAttackCooldown = mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
-                                                             : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng);
+                                mAttackCooldown = (mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
+                                                              : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng))
+                                    * cadenceScale;
                                 return;
                             }
                         }
@@ -2250,8 +2265,10 @@ namespace MWMechanics
                                     MWBase::Environment::get().getDialogueManager()->say(
                                         actor, ESM::RefId::stringRefId("attack"));
                             }
-                            mAttackCooldown = mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
-                                                         : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng);
+                            const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
+                            mAttackCooldown = (mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
+                                                          : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng))
+                                * cadenceScale;
                             return;
                         }
                     }
@@ -2291,8 +2308,12 @@ namespace MWMechanics
                 mAttackCooldown = std::min(baseDelay + 0.01f * Misc::Rng::roll0to99(prng), baseDelay + 0.9f);
                 // AttackCool/BersekerMin/MaxTime, counted after recovery in updateDarkMessiah.
                 if (darkMessiah)
-                    mAttackCooldown = mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
-                                                 : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng);
+                {
+                    const float cadenceScale = (target == getPlayer()) ? BrutalDifficulty::aiAttackCadenceScale() : 1.f;
+                    mAttackCooldown = (mDmBerserk ? Misc::Rng::rollClosedProbability(prng)
+                                                  : 2.f + 1.5f * Misc::Rng::rollClosedProbability(prng))
+                        * cadenceScale;
+                }
             }
             // Only armed DM melee pauses are ticked in updateDarkMessiah.
             else if (!weapon || !darkMessiahMelee(actor, distantCombat))
