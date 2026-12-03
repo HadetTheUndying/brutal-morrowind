@@ -185,6 +185,13 @@ local function reportDamagingHit(attack, receipt)
         targetMaxHealth = receipt.maximumHealth,
         targetWasAlive = receipt.aliveBefore, powered = attack.brutalPowered or false,
         attackId = attack.brutalAttackId,
+        strength = attack.strength,
+        fast = attack.brutalFast == true,
+        charged = attack.brutalCharged == true,
+        rush = attack.brutalRushStrike == true,
+        slide = attack.brutalSlideAttack == true,
+        fall = attack.brutalFallStrike == true,
+        headHit = attack.brutalHeadHit == true or attack.brutalRangedZone == 'head',
     })
 end
 

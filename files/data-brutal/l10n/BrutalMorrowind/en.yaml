@@ -7,10 +7,16 @@ PageDescriptionNoDarkMessiah: "Choose which components to use.\n\nDark Messiah d
 GroupName: Options
 StaminaGroupName: Dark Messiah Stamina
 StaminaGroupDescription: "Configure individual Dark Messiah stamina rules or mix them with vanilla fatigue and balance mods."
+AdrenalineGroupName: Adrenaline & Finishers
+AdrenalineGroupDescription: "Configure adrenaline charging, risk penalties, weapon finishers, super kick and screen effects."
 darkMessiah: Dark Messiah
 morrowind: Morrowind
 vanilla: Vanilla GMST
 "off": "Off"
+aggressive: "Risk & Aggression"
+classic: "Classic"
+standard: "Damage & healing"
+damageOnly: "Damage only"
 enabled: Enable Brutal Morrowind
 enabledDescription: "Master switch. Individual component choices are preserved."
 allowThirdPerson: Allow third person view
@@ -121,12 +127,14 @@ clinchFxEnabled: Clinch blur
 clinchFxEnabledDescription: "Brief blur after losing a clinch."
 superKickSpeed: Adrenaline kick impulse
 superKickSpeedDescription: "Super kick launch speed. Ordinary kicks use 460 units/s."
-adrenalineMinDamage: Minimum damage for full adrenaline
-adrenalineMinDamageDescription: "Lower bound on health damage needed for a full gauge. Default 60. The threshold is the greater of this value and the target's maximum health multiplied by the health fraction."
-adrenalineHealthFraction: Health fraction for full adrenaline
-adrenalineHealthFractionDescription: "Maximum target health multiplied by this coefficient sets the damage needed for a full gauge, subject to the minimum damage. Default 2/3. A value of 0.5 means half the target's health."
+adrenalineMode: Adrenaline charge style
+adrenalineModeDescription: "Risk & Aggression: rewards sustained pressure, charged and risky strikes, gates clinch and perfect shield block bonuses behind follow-up ripostes (with cooldowns and diminishing returns), and drains faster when kiting. Classic: straightforward damage-based charge without tempo or lull decay."
+adrenalineGainRate: Adrenaline gain rate, %
+adrenalineGainRateDescription: "Overall charge speed multiplier (25–200%). 100% is calibrated for typical 1–3 enemy skirmishes and tough duels."
+adrenalinePenalties: Damage and healing loss
+adrenalinePenaltiesDescription: "Damage & healing: unblocked hits taken and active combat healing drain part of the gauge (blocks and parries are never penalized). Damage only: healing does not reduce charge. Off: no penalties."
 adrenalineDecay: Adrenaline decay
-adrenalineDecayDescription: "Charge drains slowly in combat and quickly outside combat."
+adrenalineDecayDescription: "Charge drains quickly outside combat, slowly in active combat, and faster during long combat lulls without landing hits (in Risk & Aggression mode)."
 finisherEnabled: Adrenaline weapon finishers
 finisherEnabledDescription: "Spend a full charge on a lethal charged weapon strike. Against a healthy enemy's active block or parry, it knocks their shield or weapon away instead."
 groundFinisherEnabled: Ground finishers

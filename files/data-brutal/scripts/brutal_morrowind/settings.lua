@@ -4,6 +4,7 @@ local storage=require('openmw.storage')
 local vfs=require('openmw.vfs')
 local GROUP='SettingsBrutalMorrowind'
 local STAMINA_GROUP='SettingsBrutalMorrowindStamina'
+local ADRENALINE_GROUP='SettingsBrutalMorrowindAdrenaline'
 local SYNC='BrutalMorrowindRuntimeSettings'
 local STAMINA_KEYS={
     staminaEnabled=true,
@@ -12,6 +13,19 @@ local STAMINA_KEYS={
     staminaSprint=true,
     staminaVanillaMovement=true,
     staminaJump=true,
+}
+local ADRENALINE_KEYS={
+    adrenalineEnabled=true,
+    adrenalineMode=true,
+    adrenalineGainRate=true,
+    adrenalinePenalties=true,
+    adrenalineDecay=true,
+    finisherEnabled=true,
+    superKickEnabled=true,
+    superKickSpeed=true,
+    slowMotionEnabled=true,
+    adrenalineHudEnabled=true,
+    adrenalineFxEnabled=true,
 }
 local DEFAULTS={
     enabled=true,
@@ -79,8 +93,9 @@ local DEFAULTS={
     slideFxEnabled=true,
     clinchFxEnabled=true,
     superKickSpeed=460,
-    adrenalineMinDamage=60,
-    adrenalineHealthFraction=2/3,
+    adrenalineMode='aggressive',
+    adrenalineGainRate=100,
+    adrenalinePenalties='standard',
     adrenalineDecay=true,
 }
 -- Components that play Dark Messiah animations or use its sounds and textures.
@@ -108,6 +123,7 @@ local async=require('openmw.async')
 local playerContext=storage.playerSection~=nil
 local section=playerContext and storage.playerSection(GROUP) or storage.globalSection(SYNC)
 local staminaSection=playerContext and storage.playerSection(STAMINA_GROUP) or nil
+local adrenalineSection=playerContext and storage.playerSection(ADRENALINE_GROUP) or nil
 local rawValues,modeValues,effectiveValues
 local function migrateLegacySettings()
     if not playerContext then return end
@@ -124,6 +140,17 @@ local function migrateLegacySettings()
         end
         section:set('staminaEnabled',nil)
     end
+    for key in pairs(ADRENALINE_KEYS) do
+        local old=section:get(key)
+        if old~=nil then
+            if adrenalineSection:get(key)==nil then
+                adrenalineSection:set(key,old)
+            end
+            section:set(key,nil)
+        end
+    end
+    if section:get('adrenalineMinDamage')~=nil then section:set('adrenalineMinDamage',nil) end
+    if section:get('adrenalineHealthFraction')~=nil then section:set('adrenalineHealthFraction',nil) end
 end
 local function validate(key,value)
     local default=DEFAULTS[key]
@@ -136,19 +163,26 @@ local function validate(key,value)
         if value=='off' or value=='darkMessiah' or value=='vanilla' then return value end
         return default
     end
+    if key=='adrenalineMode' then
+        return value=='classic' and 'classic' or 'aggressive'
+    end
+    if key=='adrenalinePenalties' then
+        if value=='standard' or value=='damageOnly' or value=='off' then return value end
+        return default
+    end
     if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' or key=='normalDismembermentChance' then
         return math.max(0,math.min(100,math.floor(value)))
     end
     if key=='superKickSpeed' then return math.max(460,math.min(1000,value)) end
-    if key=='adrenalineMinDamage' then return math.max(1,math.min(10000,value)) end
-    if key=='adrenalineHealthFraction' then return math.max(.1,math.min(2,value)) end
+    if key=='adrenalineGainRate' then return math.max(25,math.min(200,math.floor(value))) end
     return value
 end
 local function refresh()
-    local stored,storedStamina
+    local stored,storedStamina,storedAdrenaline
     if playerContext then
         stored=section:asTable()
         storedStamina=staminaSection:asTable()
+        storedAdrenaline=adrenalineSection:asTable()
     else
         stored=section:get('values')
     end
@@ -159,6 +193,9 @@ local function refresh()
         if playerContext and STAMINA_KEYS[key] then
             rawValue=storedStamina and storedStamina[key]
             if rawValue==nil and key=='staminaEnabled' and stored then rawValue=stored.staminaEnabled end
+        elseif playerContext and ADRENALINE_KEYS[key] then
+            rawValue=storedAdrenaline and storedAdrenaline[key]
+            if rawValue==nil and stored then rawValue=stored[key] end
         else
             rawValue=stored and stored[key]
         end
@@ -214,6 +251,7 @@ end
 refresh()
 section:subscribe(async:callback(refresh))
 if staminaSection then staminaSection:subscribe(async:callback(refresh)) end
+if adrenalineSection then adrenalineSection:subscribe(async:callback(refresh)) end
 local function physicsAlias(key)
     return key=='physicalProjectiles' and 'dynamicProps' or key
 end
@@ -224,7 +262,8 @@ local function snapshot()
     for key,value in pairs(rawValues) do values[key]=value end
     return values
 end
-return {GROUP=GROUP,STAMINA_GROUP=STAMINA_GROUP,SYNC=SYNC,DEFAULTS=DEFAULTS,darkMessiahData=darkMessiahData,get=get,raw=raw,
+return {GROUP=GROUP,STAMINA_GROUP=STAMINA_GROUP,ADRENALINE_GROUP=ADRENALINE_GROUP,SYNC=SYNC,DEFAULTS=DEFAULTS,darkMessiahData=darkMessiahData,get=get,raw=raw,
     mode=function(key)return modeValues[physicsAlias(key)]end,snapshot=snapshot,refresh=refresh,
     migrateLegacySettings=migrateLegacySettings,migrateLegacyPhysics=migrateLegacySettings,
-    section=function() return section end,staminaSection=function() return staminaSection end}
+    section=function() return section end,staminaSection=function() return staminaSection end,
+    adrenalineSection=function() return adrenalineSection end}

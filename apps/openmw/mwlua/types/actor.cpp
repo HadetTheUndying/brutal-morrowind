@@ -476,6 +476,23 @@ namespace MWLua
             const auto ptr = object.ptr();
             return ptr == MWMechanics::getPlayer() && MWMechanics::isPlayerInCombat();
         };
+        actor["getPlayerCombatEnemyCount"] = [](const Object& object) -> int {
+            const auto ptr = object.ptr();
+            if (ptr != MWMechanics::getPlayer())
+                return 0;
+            const auto enemies = MWBase::Environment::get().getMechanicsManager()->getActorsFighting(ptr);
+            const osg::Vec3f pos = ptr.getRefData().getPosition().asVec3();
+            int count = 0;
+            for (const auto& enemy : enemies)
+            {
+                if (enemy.isEmpty() || !enemy.getClass().isActor()
+                    || enemy.getClass().getCreatureStats(enemy).isDead())
+                    continue;
+                if ((enemy.getRefData().getPosition().asVec3() - pos).length2() <= 600.f * 600.f)
+                    ++count;
+            }
+            return count;
+        };
 
         // Keep requested values separately: a master toggle must not erase component preferences.
         // The permanent Lua section remains authoritative across loads.
@@ -775,20 +792,42 @@ namespace MWLua
             const int required = options["requiredClicks"].get_or(3);
             const float duration = options["duration"].get_or(1.4333333f);
             const float distance = options["distance"].get_or(81.07684f);
+            const float cooldownPerTarget = options["cooldownPerTarget"].get_or(0.f);
+            const float globalCooldown = options["globalCooldown"].get_or(0.f);
+            const float entryGrace = options["entryGrace"].get_or(0.f);
+            const float minStamina = options["minStamina"].get_or(0.f);
+            const float staminaCost = options["staminaCost"].get_or(0.f);
+            const bool scaleClicks = options["scaleClicks"].get_or(false);
+            const bool scaleLossDamage = options["scaleLossDamage"].get_or(false);
             if (required < 1 || required > 30 || !std::isfinite(duration) || duration < .5f || duration > 5.f
-                || !std::isfinite(distance) || distance < 55.f || distance > 125.f)
-                throw std::runtime_error("Invalid clinch clicks [1,30], duration [.5,5], or distance [55,125]");
-            context.mLuaManager->addAction([object = Object(self), enabled, required, duration, distance] {
-                const auto ptr = object.ptrOrEmpty();
-                if (ptr.isEmpty()) return;
-                auto& stats = ptr.getClass().getCreatureStats(ptr);
-                stats.mBrutalClinchEnabled = enabled;
-                stats.mBrutalClinchRequiredClicks = required;
-                stats.mBrutalClinchDuration = duration;
-                stats.mBrutalClinchDistance = distance;
-                if (!enabled)
-                    MWBase::Environment::get().getMechanicsManager()->cancelSwordClinch(ptr, "disabled");
-            }, "ConfigureSwordClinch");
+                || !std::isfinite(distance) || distance < 55.f || distance > 125.f
+                || !std::isfinite(cooldownPerTarget) || cooldownPerTarget < 0.f || cooldownPerTarget > 120.f
+                || !std::isfinite(globalCooldown) || globalCooldown < 0.f || globalCooldown > 60.f
+                || !std::isfinite(entryGrace) || entryGrace < 0.f || entryGrace > 0.8f
+                || !std::isfinite(minStamina) || minStamina < 0.f || minStamina > 0.8f
+                || !std::isfinite(staminaCost) || staminaCost < 0.f || staminaCost > 0.5f)
+                throw std::runtime_error("Invalid clinch configuration");
+            context.mLuaManager->addAction(
+                [object = Object(self), enabled, required, duration, distance, cooldownPerTarget, globalCooldown,
+                    entryGrace, minStamina, staminaCost, scaleClicks, scaleLossDamage] {
+                    const auto ptr = object.ptrOrEmpty();
+                    if (ptr.isEmpty()) return;
+                    auto& stats = ptr.getClass().getCreatureStats(ptr);
+                    stats.mBrutalClinchEnabled = enabled;
+                    stats.mBrutalClinchRequiredClicks = required;
+                    stats.mBrutalClinchDuration = duration;
+                    stats.mBrutalClinchDistance = distance;
+                    stats.mBrutalClinchCooldownPerTarget = cooldownPerTarget;
+                    stats.mBrutalClinchGlobalCooldown = globalCooldown;
+                    stats.mBrutalClinchEntryGrace = entryGrace;
+                    stats.mBrutalClinchMinStamina = minStamina;
+                    stats.mBrutalClinchStaminaCost = staminaCost;
+                    stats.mBrutalClinchScaleClicks = scaleClicks;
+                    stats.mBrutalClinchScaleLossDamage = scaleLossDamage;
+                    if (!enabled)
+                        MWBase::Environment::get().getMechanicsManager()->cancelSwordClinch(ptr, "disabled");
+                },
+                "ConfigureSwordClinch");
         };
         actor["getSwordClinchState"] = [lua = context.mLua](const Object& object) {
             const auto& ptr = object.ptr();
@@ -814,6 +853,8 @@ namespace MWLua
             result["lastResultId"] = stats.mBrutalClinchLastResultId;
             result["lastResult"] = stats.mBrutalClinchLastResult;
             result["lastReason"] = stats.mBrutalClinchLastReason;
+            const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+            result["cooldownRemaining"] = std::max(0.0, stats.mBrutalClinchCooldownUntil - now);
             return result;
         };
         actor["_getSwordClinchGeometryForAudit"] = [lua = context.mLua](const SelfObject& self) {
@@ -1641,8 +1682,9 @@ namespace MWLua
                 // Save the input to the receipt along with its result. A quicksave can
                 // apply this action before the resulting Lua event has been delivered.
                 sol::table attack = context.sol().create_table();
-                for (const char* field : { "attacker", "weapon", "sourceType", "successful", "brutalAttackId",
+                for (const char* field : { "attacker", "weapon", "sourceType", "successful", "strength", "brutalAttackId",
                          "brutalGroundFinisher", "brutalPowered", "brutalBlocked", "brutalAttackType", "brutalWeak", "brutalCharged",
+                         "brutalFast", "brutalRushStrike", "brutalFallStrike", "brutalRangedZone",
                          "brutalPreDifficultyDamage", "brutalKick", "brutalBash",
                          "brutalShieldRush", "brutalHeadHit", "brutalWaistHit", "brutalSlideAttack", "brutalLegHit",
                          "brutalLegsAllowed", "brutalClosestArm", "brutalImpactDirection", "brutalAimDirection" })

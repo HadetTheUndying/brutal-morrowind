@@ -185,7 +185,7 @@ namespace MWMechanics
             uint64_t id = 0;
             int phase = 0; // Pending until outside the melee text-key callback.
             int clicks = 0, requiredClicks = 3, settledFrames = 0;
-            float age = 0.f, duration = 1.4333333f, distance = 81.07684f, settledTime = 0.f;
+            float age = 0.f, duration = 1.4333333f, distance = 81.07684f, settledTime = 0.f, entryGrace = 0.f;
             bool resolved = false, waitingRelease = false;
         };
         std::optional<SwordClinch> mSwordClinch;

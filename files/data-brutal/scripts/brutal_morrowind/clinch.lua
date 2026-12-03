@@ -9,16 +9,22 @@ local camera=require('openmw.camera')
 local I=require('openmw.interfaces')
 local fx=require('scripts.brutal_morrowind.clinch_fx')
 local headLoaded,head=pcall(require,'scripts.brutal_assets.clinch_head')
-local configured=false
+local configuredMode=nil
 local awarded,lastResult=0,nil
 local wins,losses,cancels=0,0,0
 local getState=types.Actor.getSwordClinchState
 local configure=types.Actor.configureSwordClinch
 local cancel=types.Actor.cancelSwordClinch
 local available=getState~=nil and configure~=nil and cancel~=nil
--- Original animation and timing; only the hidden click requirement is easier.
--- Entry clicks count too, and the outcome is shown at the original clip end.
-local REQUIRED,DURATION,DISTANCE=3,43/30,44*1.84265547703229
+-- Original animation and timing. In Risk & Aggression mode entry clicks are ignored,
+-- click requirements scale with opponent strength/skill, and cooldowns/stamina prevent farming.
+local DURATION,DISTANCE=43/30,44*1.84265547703229
+local AGGRESSIVE_CFG={enabled=true,requiredClicks=4,duration=DURATION,distance=DISTANCE,
+    cooldownPerTarget=15,globalCooldown=6,entryGrace=.22,minStamina=.15,staminaCost=.12,
+    scaleClicks=true,scaleLossDamage=true}
+local CLASSIC_CFG={enabled=true,requiredClicks=3,duration=DURATION,distance=DISTANCE,
+    cooldownPerTarget=10,globalCooldown=4,entryGrace=0,minStamina=0,staminaCost=0,
+    scaleClicks=false,scaleLossDamage=false}
 local function visible()
     return settings.get('clinchEnabled') and not types.Actor.isDead(self) and not I.UI.getMode()
         and types.Player.getControlSwitch(self,types.Player.CONTROL_SWITCH.Controls)
@@ -76,12 +82,12 @@ local function headMotion(state)
 end
 return {
     interfaceName='BrutalClinch',
-    interface={version=2,status=function()
+    interface={version=3,status=function()
         local s=available and getState(self) or {active=false,phase='idle'}
-        s.available=available;s.configured=configured
+        s.available=available;s.configured=configuredMode~=nil;s.mode=configuredMode
         s.wins=wins;s.losses=losses;s.cancels=cancels;s.lastReceipt=lastResult
         s.blur=fx.status().weight
-        s.progress=math.min(1,(s.clicks or 0)/math.max(1,s.requiredClicks or REQUIRED))
+        s.progress=math.min(1,(s.clicks or 0)/math.max(1,s.requiredClicks or 4))
         return s
     end},
     eventHandlers={BrutalClinchResolved=function(e)
@@ -91,25 +97,30 @@ return {
         -- exit while the opponent is still playing its genuine lost recoil.
         if s.lastResultId~=e.id or s.lastResult~=e.result or lastResult==e.id then return end
         lastResult=e.id
-        print(('BRUTAL_CLINCH: result=%s reason=%s clicks=%d/%d'):format(e.result,e.reason or '',e.clicks or 0,e.requiredClicks or REQUIRED))
+        print(('BRUTAL_CLINCH: result=%s reason=%s clicks=%d/%d'):format(e.result,e.reason or '',e.clicks or 0,e.requiredClicks or 4))
         if e.result=='win' then
             wins=wins+1
             if awarded~=e.id and I.BrutalAdrenaline then
-                awarded=e.id;self:sendEvent('BrutalAdrenalineBonus',{target=e.opponent})
+                awarded=e.id;self:sendEvent('BrutalClinchAdrenaline',{result='win',target=e.opponent})
             end
-        elseif e.result=='lose' then losses=losses+1
+        elseif e.result=='lose' then
+            losses=losses+1
+            if awarded~=e.id and I.BrutalAdrenaline then
+                awarded=e.id;self:sendEvent('BrutalClinchAdrenaline',{result='lose',target=e.opponent})
+            end
         elseif e.result=='cancel' then cancels=cancels+1 end
     end},
     engineHandlers={
         onFrame=function()
             if not available then return end
             if not settings.get('clinchEnabled') then
-                if configured then configure(self,{enabled=false});cancel(self);configured=false end
+                if configuredMode~=nil then configure(self,{enabled=false});cancel(self);configuredMode=nil end
                 fx.destroy();return
             end
-            if not configured and animation.hasGroup(self,'brutal_clinch') then
-                configure(self,{enabled=true,requiredClicks=REQUIRED,duration=DURATION,distance=DISTANCE})
-                configured=true
+            local mode=settings.get('adrenalineMode')=='classic' and 'classic' or 'aggressive'
+            if configuredMode~=mode and animation.hasGroup(self,'brutal_clinch') then
+                configure(self,mode=='classic' and CLASSIC_CFG or AGGRESSIVE_CFG)
+                configuredMode=mode
             end
             local s=getState(self)
             local show=visible()
@@ -118,7 +129,7 @@ return {
         end,
         onLoad=function()
             if available then cancel(self) end
-            configured=false;awarded,lastResult=0,nil;wins,losses,cancels=0,0,0
+            configuredMode=nil;awarded,lastResult=0,nil;wins,losses,cancels=0,0,0
             fx.destroy()
         end,
     },

@@ -48,6 +48,7 @@ local function apply()
 end
 S.section():subscribe(async:callback(apply))
 if S.staminaSection() then S.staminaSection():subscribe(async:callback(apply)) end
+if S.adrenalineSection() then S.adrenalineSection():subscribe(async:callback(apply)) end
 return {
     interfaceName='BrutalSettings',
     interface={version=2,get=S.get,raw=S.raw,apply=apply},

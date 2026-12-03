@@ -622,6 +622,7 @@ namespace MWMechanics
         mBrutalClinchLastReason.clear();
         mBrutalClinchInterruptReason.clear();
         mBrutalClinchApplyingLossDamage = false;
+        mBrutalClinchCooldownUntil = -1e9;
         mBrutalClinchVelocity = {};
         mBrutalAdrenalineArrestCombat = false;
         mBrutalCarryingObject = false;

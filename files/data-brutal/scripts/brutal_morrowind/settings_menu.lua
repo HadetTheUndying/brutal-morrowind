@@ -52,9 +52,9 @@ for _,key in ipairs({
     'ragdollEnabled','ragdollWeaponDrop','deathSceneEnabled','dynamicProps','objectGrabEnabled','movementEnabled',
     'kickEnabled','kickAlwaysRagdoll','slideEnabled','activeBlockEnabled','shieldBashEnabled','parryEnabled',
     'clinchEnabled','attackCombosEnabled','fastAttacksEnabled','swapSideAttacks','wallBounceEnabled','npcAiTweaks','npcStagger','woundedNpcs','npcFlee','npcWeaponPickup','hitRecovery',
-    'adrenalineEnabled','finisherEnabled','groundFinisherEnabled','backstabEnabled','groundFinisherHealth',
-    'superKickEnabled','slowMotionEnabled','dismemberment','normalDismembermentChance','fastAttackDismemberment','damageFlash','lowHealthVignette','bloodEffects','sparkEffects',
-    'bloodDecals','weaponBlood','worldBlood','combatSounds','heroVoice','adrenalineHudEnabled','adrenalineFxEnabled','slideFxEnabled','clinchFxEnabled',
+    'groundFinisherEnabled','backstabEnabled','groundFinisherHealth',
+    'dismemberment','normalDismembermentChance','fastAttackDismemberment','damageFlash','lowHealthVignette','bloodEffects','sparkEffects',
+    'bloodDecals','weaponBlood','worldBlood','combatSounds','heroVoice','slideFxEnabled','clinchFxEnabled',
 }) do
     if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' or key=='normalDismembermentChance' then
         options[#options+1]=setting(key,'number',{integer=true,min=0,max=100})
@@ -63,10 +63,6 @@ for _,key in ipairs({
             type(D[key])=='string' and {l10n=L,items={'darkMessiah','morrowind'}} or nil)
     end
 end
-options[#options+1]=setting('superKickSpeed','number',{integer=true,min=460,max=1000})
-options[#options+1]=setting('adrenalineMinDamage','number',{min=1,max=10000,precision=4})
-options[#options+1]=setting('adrenalineHealthFraction','number',{min=.1,max=2,precision=4})
-options[#options+1]=setting('adrenalineDecay','checkbox')
 I.Settings.registerGroup{key=S.GROUP,page='BrutalMorrowind',l10n=L,name='GroupName',permanentStorage=true,order=0,settings=options}
 
 local jumpSelectOptions={l10n=L,items={'darkMessiah','vanilla','off'}}
@@ -96,3 +92,37 @@ end
 updateStaminaDisabled()
 S.section():subscribe(async:callback(updateStaminaDisabled))
 S.staminaSection():subscribe(async:callback(updateStaminaDisabled))
+
+local adrenalineModeOptions={l10n=L,items={'aggressive','classic'}}
+local adrenalinePenaltyOptions={l10n=L,items={'standard','damageOnly','off'}}
+local adrenalineChildren={
+    {key='adrenalineMode',renderer='select',options=adrenalineModeOptions},
+    {key='adrenalineGainRate',renderer='number',options={integer=true,min=25,max=200}},
+    {key='adrenalinePenalties',renderer='select',options=adrenalinePenaltyOptions},
+    {key='adrenalineDecay',renderer='checkbox'},
+    {key='finisherEnabled',renderer='checkbox'},
+    {key='superKickEnabled',renderer='checkbox'},
+    {key='superKickSpeed',renderer='number',options={integer=true,min=460,max=1000}},
+    {key='slowMotionEnabled',renderer='checkbox'},
+    {key='adrenalineHudEnabled',renderer='checkbox'},
+    {key='adrenalineFxEnabled',renderer='checkbox'},
+}
+local adrenalineOptions={setting('adrenalineEnabled','checkbox')}
+for _,spec in ipairs(adrenalineChildren) do
+    adrenalineOptions[#adrenalineOptions+1]=setting(spec.key,spec.renderer,spec.options)
+end
+I.Settings.registerGroup{key=S.ADRENALINE_GROUP,page='BrutalMorrowind',l10n=L,name='AdrenalineGroupName',
+    description='AdrenalineGroupDescription',permanentStorage=true,order=2,settings=adrenalineOptions}
+
+local lastAdrenalineDisabled=nil
+local function updateAdrenalineDisabled()
+    local disabled=not (S.section():get('enabled')~=false and S.adrenalineSection():get('adrenalineEnabled')~=false)
+    if disabled==lastAdrenalineDisabled then return end
+    lastAdrenalineDisabled=disabled
+    for _,spec in ipairs(adrenalineChildren) do
+        I.Settings.updateRendererArgument(S.ADRENALINE_GROUP,spec.key,settingArg(spec.key,spec.renderer,spec.options,disabled))
+    end
+end
+updateAdrenalineDisabled()
+S.section():subscribe(async:callback(updateAdrenalineDisabled))
+S.adrenalineSection():subscribe(async:callback(updateAdrenalineDisabled))

@@ -156,6 +156,14 @@ namespace MWMechanics
         int mBrutalClinchRequiredClicks = 3;
         float mBrutalClinchDuration = 1.4333333f;
         float mBrutalClinchDistance = 81.07684f;
+        float mBrutalClinchCooldownPerTarget = 0.f;
+        float mBrutalClinchGlobalCooldown = 0.f;
+        float mBrutalClinchEntryGrace = 0.f;
+        float mBrutalClinchMinStamina = 0.f;
+        float mBrutalClinchStaminaCost = 0.f;
+        bool mBrutalClinchScaleClicks = false;
+        bool mBrutalClinchScaleLossDamage = false;
+        double mBrutalClinchCooldownUntil = -1e9;
         bool mBrutalClinchActive = false;
         bool mBrutalClinchInterrupted = false;
         bool mBrutalClinchApplyingLossDamage = false; // Scoped native hit; never exposed to Lua.
