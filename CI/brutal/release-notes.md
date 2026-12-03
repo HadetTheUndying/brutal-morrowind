@@ -1,3 +1,6 @@
+> [!WARNING]
+> **This is a test pre-release.** It includes major combat, AI, physics, and balance changes that have not been broadly playtested yet and may contain serious bugs or regressions. **Use at your own risk** and back up your saves before updating.
+
 ## Melee Combat & Weapons
 - **Unarmed & weapon draws:** Added *Dark Messiah* first-person unarmed hands and full weapon draw animations, and reduced upward arm drift when looking up.
 - **Block-canceling:** Ordinary melee attacks and bow draws can now be canceled directly into a block.
