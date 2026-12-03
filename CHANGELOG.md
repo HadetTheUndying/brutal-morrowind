@@ -1,6 +1,8 @@
 Brutal Morrowind (unreleased)
 ----------------------------
 
+    First-person shields: Fixed Dark Messiah first-person shield orientation (all vanilla, expansion and modded shields now sit right-side up matching vanilla OpenMW's Shield Bone convention) and re-centered/bounded tall tower shields so they no longer cover 40–60% of the screen.
+    Magic & Dual Wield: Fixed Bound Dagger failing and disappearing when cast with a short blade equipped in the main hand — the summoned dagger now equips properly in the off-hand slot, switches to weapon stance, and restores the previous off-hand item when the spell expires.
     Balance & Settings: Split Dark Messiah stamina into its own subsection under Scripts > Brutal Morrowind with independent toggles for regeneration, combat costs, sprint cost, vanilla run/swim/sneak drain, and jump stamina mode (Dark Messiah formula / Vanilla GMST / Off).
     Balance: Jumping now spends stamina by default in Dark Messiah stamina mode, scaled by Acrobatics and encumbrance without knocking the player out at zero fatigue.
     Combat & Physics: Fixed combat, slide, ragdoll spawn/wall-clearance, on-strike magic, and animation state transitions (including spell-stance slides with a weapon equipped and NPC ledge checks in shallow water).

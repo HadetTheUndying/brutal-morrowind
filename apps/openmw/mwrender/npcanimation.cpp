@@ -2943,6 +2943,41 @@ namespace MWRender
         std::string_view bonefilter, bool enchantedGlow, osg::Vec4f* glowColor, bool isLight)
     {
         osg::ref_ptr<osg::Node> attached = attach(model, bonename, bonefilter, isLight);
+        if (bonename == "Shield Bone" && !isLight && mViewMode == VM_FirstPerson && !useFullBodyFirstPerson()
+            && !mBodyAwareness && !mShadowOnly && mPtr == MWMechanics::getPlayer() && MWMechanics::brutalDmFirstPerson()
+            && mViewmodelSet == BrutalViewmodel_Shield
+            && mResourceSystem->getVFS()->exists(VFS::Path::NormalizedView("meshes/brutal_fp/xbase_anim.1st.nif")))
+        {
+            // Dark Messiah first-person shield clips orient Shield Bone with +Y downward
+            // and +X rightward relative to Morrowind's vanilla Shield Bone convention (+Y up, +Z front),
+            // centered on the reference shield's local center (-5.76, -1.72, 0.96).
+            // Rotate every shield (vanilla and modded) 180 deg around local Z to match vanilla OpenMW's
+            // upright orientation, re-center its geometry on the grip anchor, and keep tall tower shields
+            // below the crosshair.
+            osg::ComputeBoundsVisitor bounds;
+            attached->accept(bounds);
+            const osg::BoundingBox bb = bounds.getBoundingBox();
+            if (bb.valid())
+            {
+                const osg::Vec3f center = bb.center();
+                const float halfHeight = (bb.yMax() - bb.yMin()) * 0.5f;
+                const float halfDepth = (bb.zMax() - bb.zMin()) * 0.5f;
+                const osg::Vec3f refCenter(-5.76f, -1.72f, 0.96f);
+                // Positive Shield Bone +Y moves downward in view space.
+                const float extraDrop = std::max(0.f, halfHeight - 26.f)
+                    + std::max(0.f, halfDepth - 8.f) * 0.35f;
+                const osg::Matrixf align = osg::Matrixf::translate(-center)
+                    * osg::Matrixf::rotate(osg::PIf, osg::Z_AXIS)
+                    * osg::Matrixf::translate(refCenter + osg::Vec3f(0.f, extraDrop, 0.f));
+                if (osg::Group* parent = attached->getNumParents() > 0 ? attached->getParent(0) : nullptr)
+                {
+                    osg::ref_ptr<osg::MatrixTransform> wrapper = new osg::MatrixTransform(align);
+                    wrapper->addChild(attached);
+                    parent->replaceChild(attached, wrapper);
+                    attached = wrapper;
+                }
+            }
+        }
         if (enchantedGlow)
             mGlowUpdater = SceneUtil::addEnchantedGlow(attached, mResourceSystem, *glowColor);
 

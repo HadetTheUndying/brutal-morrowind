@@ -173,44 +173,57 @@ namespace
         return false;
     }
 
-    int getBoundItemSlot(const MWWorld::Ptr& boundPtr)
-    {
-        const auto [slots, _] = boundPtr.getClass().getEquipmentSlots(boundPtr);
-        if (!slots.empty())
-            return slots[0];
-        return -1;
-    }
-
     bool addBoundItem(const ESM::RefId& itemId, const MWWorld::Ptr& actor)
     {
         MWWorld::InventoryStore& store = actor.getClass().getInventoryStore(actor);
         MWWorld::Ptr boundPtr = *store.MWWorld::ContainerStore::add(itemId, 1);
 
-        int slot = getBoundItemSlot(boundPtr);
-        auto prevItem = slot >= 0 ? store.getSlot(slot) : store.end();
+        const auto [slots, _] = boundPtr.getClass().getEquipmentSlots(boundPtr);
+        std::vector<std::pair<int, ESM::RefId>> prevItems;
+        prevItems.reserve(slots.size());
+        for (int candidate : slots)
+        {
+            auto prev = store.getSlot(candidate);
+            prevItems.emplace_back(candidate, prev != store.end() ? prev->getCellRef().getRefId() : ESM::RefId());
+        }
 
         MWWorld::ActionEquip action(boundPtr);
         action.execute(actor);
 
-        MWWorld::Ptr newItem;
-        auto it = slot >= 0 ? store.getSlot(slot) : store.end();
-        // Equip can fail because beast races cannot equip boots/helmets
-        if (it != store.end())
-            newItem = *it;
+        // Equip can fail because beast races cannot equip boots/helmets, or land in a secondary
+        // slot such as Slot_CarriedLeft when dual-wielding a second short blade.
+        int equippedSlot = -1;
+        for (int candidate : slots)
+        {
+            auto it = store.getSlot(candidate);
+            if (it != store.end() && *it == boundPtr)
+            {
+                equippedSlot = candidate;
+                break;
+            }
+        }
 
-        if (newItem.isEmpty() || boundPtr != newItem)
+        if (equippedSlot < 0)
             return false;
 
         if (actor == MWMechanics::getPlayer())
         {
             MWWorld::Player& player = MWBase::Environment::get().getWorld()->getPlayer();
 
-            // change draw state only if the item is in player's right hand
-            if (slot == MWWorld::InventoryStore::Slot_CarriedRight)
+            // Change draw state when a bound weapon is equipped in either hand.
+            if (equippedSlot == MWWorld::InventoryStore::Slot_CarriedRight
+                || (equippedSlot == MWWorld::InventoryStore::Slot_CarriedLeft
+                    && boundPtr.getType() == ESM::Weapon::sRecordId))
                 player.setDrawState(MWMechanics::DrawState::Weapon);
 
-            if (prevItem != store.end())
-                player.setPreviousItem(itemId, prevItem->getCellRef().getRefId());
+            for (const auto& [candidate, prevId] : prevItems)
+            {
+                if (candidate == equippedSlot && !prevId.empty() && prevId != itemId)
+                {
+                    player.setPreviousItem(itemId, prevId);
+                    break;
+                }
+            }
         }
 
         return true;
@@ -223,11 +236,28 @@ namespace
             store.begin(), store.end(), [&](const auto& it) { return it.getCellRef().getRefId() == itemId; });
         if (item == store.end())
             return;
-        int slot = getBoundItemSlot(*item);
-
-        auto currentItem = store.getSlot(slot);
-
-        bool wasEquipped = currentItem != store.end() && currentItem->getCellRef().getRefId() == itemId;
+        const auto [slots, _] = item->getClass().getEquipmentSlots(*item);
+        MWWorld::ContainerStoreIterator currentItem = store.end();
+        bool wasEquipped = false;
+        for (int candidate : slots)
+        {
+            auto it = store.getSlot(candidate);
+            if (it != store.end() && it->getCellRef().getRefId() == itemId)
+            {
+                currentItem = it;
+                wasEquipped = true;
+                break;
+            }
+        }
+        if (!wasEquipped)
+        {
+            auto left = store.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+            if (left != store.end() && left->getCellRef().getRefId() == itemId)
+            {
+                currentItem = left;
+                wasEquipped = true;
+            }
+        }
 
         if (wasEquipped)
             store.remove(*currentItem, 1);
