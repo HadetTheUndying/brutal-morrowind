@@ -1,3 +1,10 @@
+Brutal Morrowind (unreleased)
+----------------------------
+
+    Balance & Settings: Split Dark Messiah stamina into its own subsection under Scripts > Brutal Morrowind with independent toggles for regeneration, combat costs, sprint cost, vanilla run/swim/sneak drain, and jump stamina mode (Dark Messiah formula / Vanilla GMST / Off).
+    Balance: Jumping now spends stamina by default in Dark Messiah stamina mode, scaled by Acrobatics and encumbrance without knocking the player out at zero fatigue.
+    Combat & Physics: Fixed combat, slide, ragdoll spawn/wall-clearance, on-strike magic, and animation state transitions (including spell-stance slides with a weapon equipped and NPC ledge checks in shallow water).
+
 Brutal Morrowind 0.3.4
 ----------------------------
 

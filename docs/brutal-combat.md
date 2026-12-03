@@ -104,6 +104,40 @@ block costs retain their previous formulas. Disabling Brutal stamina restores
 the previous recovery and attack-cost behavior. These runtime states reset on
 loading a save; the NPC's decision to guard against a drawn bow is separate.
 
+### Stamina settings subsection and jump stamina cost
+
+In **Options → Scripts → Brutal Morrowind**, Dark Messiah stamina lives in its
+own **Dark Messiah Stamina** subsection (`SettingsBrutalMorrowindStamina`) so
+players can mix Dark Messiah stamina rules with vanilla fatigue and balance mods:
+
+- **Dark Messiah stamina** (`brutal stamina`): master switch for the subsection.
+  Turning it off restores pure Morrowind fatigue while preserving the individual
+  sub-options below. Existing saved `staminaEnabled` preferences migrate
+  automatically.
+- **Dark Messiah regeneration** (`brutal stamina regen`, default `on`):
+  percentage-based recovery (`1/18` of max fatigue per second, scaled ±20% by
+  Athletics) with the `0.35s` recovery delay after attacks, slides and jumps and
+  slower recovery while holding a guard. Turning it off restores vanilla/mod
+  fatigue regeneration (`player fatigue regen fraction = 0`).
+- **Combat stamina costs** (`brutal stamina combat`, default `on`): melee
+  swings, fast-attack chains, guard contacts, kicks, slides and the exhaustion
+  state.
+- **Sprint stamina cost** (`brutal stamina sprint`, default `on`): Dark Messiah
+  sprint drain and starting reserve.
+- **Vanilla run, swim and sneak drain** (`brutal stamina vanilla movement`,
+  default `off`): keeps Morrowind's `fFatigueRun*`, `fFatigueSwim*` and
+  `fFatigueSneak*` drain active for the player without double-charging during an
+  active Dark Messiah sprint.
+- **Jump stamina cost** (`brutal stamina jump`, default `darkMessiah` / `1`):
+  - `darkMessiah` (`1`): spends
+    `fatigue.base * (0.5 / 9) * (1.25 - 0.005 * clamp(Acrobatics, 0, 100)) * (1 + 0.5 * clamp(encumbrance, 0, 1))`,
+    clamped at `0` (never knocking the player out), triggers the `0.35s`
+    recovery delay, sets exhaustion at zero when combat stamina is active, and
+    deduplicates held jump inputs within `0.08s` across async physics takeoff
+    frames.
+  - `vanilla` (`2`): uses Morrowind's `fFatigueJumpBase + encumbrance * fFatigueJumpMult`.
+  - `off` (`0`): free jumps.
+
 ## NPC response to melee exhaustion
 
 A melee NPC that sees an exhausted melee player nearby reserves one ordinary
