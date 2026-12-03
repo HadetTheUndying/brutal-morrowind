@@ -82,7 +82,8 @@ local function projectile(weapon)
     if not settings.get('dynamicProps') or not weapon or not weapon:isValid()
         or not types.Weapon.objectIsInstance(weapon) then return false end
     local kind=types.Weapon.record(weapon).type
-    return kind==types.Weapon.TYPE.MarksmanBow or kind==types.Weapon.TYPE.MarksmanThrown
+    return kind==types.Weapon.TYPE.MarksmanBow or kind==types.Weapon.TYPE.MarksmanCrossbow
+        or kind==types.Weapon.TYPE.MarksmanThrown
 end
 local function reservationSpent()
     -- Native melee resolution consumes the token before its asynchronous Lua

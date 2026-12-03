@@ -3827,8 +3827,10 @@ namespace MWMechanics
                         mAnimation->showWeapons(false);
                     }
                 }
-                // We should not break swim and sneak animations
-                if (mResetIdleOnAttackEnd && mIdleState != CharState_IdleSneak && mIdleState != CharState_IdleSwim)
+                // We should not break swim, sneak, or first-person crossbow idle loops on reload completion.
+                if (mResetIdleOnAttackEnd && mIdleState != CharState_IdleSneak && mIdleState != CharState_IdleSwim
+                    && !(mPtr == getPlayer() && mWeaponType == ESM::Weapon::MarksmanCrossbow && brutalDmFirstPerson()
+                        && mUpperBodyState == UpperBodyState::AttackEnd))
                 {
                     resetCurrentIdleState();
                 }

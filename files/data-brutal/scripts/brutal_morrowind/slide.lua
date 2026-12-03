@@ -20,7 +20,7 @@ local previousSneak, previousPhase = false, 0
 local previousPosition, samplePosition, direction, seen, contactSpeed
 local previousSimulationTime
 local runUp, currentSpeed, currentForwardSpeed, sampleTime, slideStepTime = 0, 0, 0, 0, 0
-local slideStepDistance = 0
+local slideStepDistance, slideAge, slideDistance = 0, 0, 0
 local SPEED_WINDOW = 0.06 -- average several render/async-physics deliveries
 local impacted = false
 local starts, hits, tripRequests, result = 0, 0, 0, 'ready'
@@ -131,7 +131,7 @@ end
 
 local function update(dt)
     if not settings.get('slideEnabled') then
-        previousPosition,seen,previousPhase,impacted,slideStepTime,slideStepDistance=nil,nil,0,false,0,0
+        previousPosition,seen,previousPhase,impacted,slideStepTime,slideStepDistance,slideAge,slideDistance=nil,nil,0,false,0,0,0,0
         return
     end
     if not available then return end
@@ -139,7 +139,7 @@ local function update(dt)
     if state.phase ~= 0 and previousPhase == 0 then
         starts, result = starts + 1, 'sliding'
         previousPosition, seen, impacted = self.position, {}, false
-        contactSpeed, slideStepTime, slideStepDistance = currentSpeed, 0, 0
+        contactSpeed, slideStepTime, slideStepDistance, slideAge, slideDistance = currentSpeed, 0, 0, 0, 0
         runUp = 0
         direction = self.rotation * util.vector3(0,1,0)
         direction = util.vector3(direction.x,direction.y,0):normalize()
@@ -152,15 +152,18 @@ local function update(dt)
     end
     previousPhase = state.phase
     if state.phase == 0 then
-        previousPosition, seen, impacted, slideStepTime, slideStepDistance = nil, nil, false, 0, 0
+        previousPosition, seen, impacted, slideStepTime, slideStepDistance, slideAge, slideDistance = nil, nil, false, 0, 0, 0, 0
         return
     end
     if dt <= 0 or I.UI.getMode() or not previousPosition then return end
     local prevPos = previousPosition
     local step = util.vector3(self.position.x - prevPos.x, self.position.y - prevPos.y, 0)
     previousPosition = self.position
+    local stepLen = step:length()
+    slideAge = slideAge + dt
+    slideDistance = slideDistance + stepLen
     slideStepTime = slideStepTime + dt
-    slideStepDistance = slideStepDistance + step:length()
+    slideStepDistance = slideStepDistance + stepLen
     if slideStepTime >= SPEED_WINDOW then
         contactSpeed = slideStepDistance / slideStepTime
         slideStepTime, slideStepDistance = 0, 0
@@ -171,6 +174,26 @@ local function update(dt)
     local minTripSpeed = settings.get('movementEnabled') and C.slideMinTripSpeed
         or math.min(C.slideMinTripSpeed, types.Actor.getRunSpeed(self) * 0.75)
     if contactSpeed < minTripSpeed then return end
+    -- Prevent point-blank slide knockdowns: the player must actually drop low,
+    -- extend the boot, and cover real glide distance before tripping an NPC.
+    -- Any NPC bumped directly in front during that entry windup is marked seen
+    -- so stalling against their capsule cannot cheese a delayed knockdown.
+    local minTripDistance = settings.get('movementEnabled') and C.slideMinTripDistance
+        or math.min(C.slideMinTripDistance, types.Actor.getRunSpeed(self) * C.slideMinTripTime * 0.85)
+    if slideAge < C.slideMinTripTime
+        or slideDistance < minTripDistance
+        or (state.blend or 0) < C.slideMinTripBlend then
+        local side = util.vector3(-direction.y, direction.x, 0)
+        for _, lane in ipairs({ -14, 0, 14 }) do
+            local offset = util.vector3(0, 0, 20) + side * lane
+            local bump = nearby.castRay(prevPos + offset, self.position + offset + direction * 46, { ignore = self })
+            local target = bump.hitObject
+            if bump.hit and target and types.Actor.objectIsInstance(target) and not types.Actor.isDead(target) then
+                seen[target.id] = true
+            end
+        end
+        return
+    end
     local adrenalineBowling = settings.get('adrenalineEnabled') and I.BrutalAdrenaline
         and I.BrutalAdrenaline.status().ready == true
     if not adrenalineBowling and impacted then return end
@@ -253,7 +276,7 @@ return {
     engineHandlers={onFrame=frame,onLoad=function()
         previousSneak,previousPhase,previousPosition,samplePosition,seen=false,0,nil,nil,nil
         previousSimulationTime=nil
-        runUp,currentSpeed,currentForwardSpeed,sampleTime,slideStepTime,slideStepDistance,impacted=0,0,0,0,0,0,false
+        runUp,currentSpeed,currentForwardSpeed,sampleTime,slideStepTime,slideStepDistance,slideAge,slideDistance,impacted=0,0,0,0,0,0,0,0,false
         starts,hits,tripRequests,result=0,0,0,'ready'
         speedFx.destroy()
     end},

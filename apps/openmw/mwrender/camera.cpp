@@ -162,6 +162,11 @@ namespace MWRender
 
     osg::Vec3d Camera::calculateTrackedPosition() const
     {
+        if (mMode == Mode::FirstPerson && mAnimation && mAnimation->useStableCrossbowCamera())
+        {
+            if (const auto eye = mAnimation->getStableFirstPersonEyeWorld())
+                return *eye;
+        }
         if (!mTrackingNode)
             return osg::Vec3d();
         osg::NodePathList nodepaths = mTrackingNode->getParentalNodePaths();

@@ -1510,7 +1510,7 @@ namespace MWMechanics
 
     bool supportsRangedFinisher(int weaponType)
     {
-        return weaponType == ESM::Weapon::MarksmanBow
+        return weaponType == ESM::Weapon::MarksmanBow || weaponType == ESM::Weapon::MarksmanCrossbow
             || getWeaponType(weaponType)->mWeaponClass == ESM::WeaponType::Thrown;
     }
 

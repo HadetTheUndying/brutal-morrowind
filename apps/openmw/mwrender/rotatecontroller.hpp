@@ -34,6 +34,8 @@ namespace MWRender
             mUseRotationPivot = true;
         }
 
+        void setPostPivotOffset(const osg::Vec3f& offset) { mPostPivotOffset = offset; }
+
         void setPivotTarget(const osg::Node* target, float blend)
         {
             mPivotTarget = target;
@@ -73,6 +75,7 @@ namespace MWRender
         bool mEnabled;
         osg::Vec3f mOffset;
         osg::Vec3f mRotationPivot;
+        osg::Vec3f mPostPivotOffset;
         osg::Vec3f mLastPostPivot;
         bool mUseRotationPivot = false;
         osg::observer_ptr<const osg::Node> mPivotTarget;

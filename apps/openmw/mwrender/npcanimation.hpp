@@ -397,9 +397,11 @@ namespace MWRender
             BrutalViewmodel_Paired,
             BrutalViewmodel_PairedBlunt,
             BrutalViewmodel_Bow,
+            BrutalViewmodel_Crossbow,
         };
         static constexpr std::string_view sBrutalLeftWeaponBone = "Brutal Left Weapon";
         BrutalViewmodel mViewmodelSet = BrutalViewmodel_Default; // Clip set loaded for the first-person rig.
+        osg::Vec3f mStableCrossbowEyeLocal{ 0.f, 0.f, 124.37f };
         // Dark Messiah bow: the nock in the right hand's frame and the arrow rest in the left hand's frame.
         struct ArrowMount
         {
@@ -592,6 +594,8 @@ namespace MWRender
         std::map<std::string, double> getDecapitationStats() const;
         std::map<std::string, osg::Vec3f> getDecapitationSurfacesForAudit() const;
         bool useFullBodyFirstPerson() const;
+        bool useStableCrossbowCamera() const;
+        std::optional<osg::Vec3d> getStableFirstPersonEyeWorld() const;
         /// Reapply a run-time animation option to this actor.
         void reloadBrutalAnimations();
         const NpcAnimation* getBodyAwarenessAnimation() const { return mBodyAwarenessAnimation.get(); }

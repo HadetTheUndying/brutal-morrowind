@@ -81,7 +81,7 @@ namespace MWRender
             osg::ref_ptr<const osg::MatrixTransform> carrier;
             if (mRotationCarrier.lock(carrier))
                 pivot += carrier->getMatrix().getTrans();
-            postPivot = pivot;
+            postPivot = pivot + mPostPivotOffset;
             if (mPivotTargetBlend > 0.f)
             {
                 osg::ref_ptr<const osg::Node> target;

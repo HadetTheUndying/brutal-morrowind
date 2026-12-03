@@ -1124,6 +1124,9 @@ namespace MWRender
         bool mNpcCombatWalk = false;
         // Dark Messiah's wounded NPC set: the same group names, used only while the actor is wounded.
         bool mBrutalWounded = false;
+        // Timing/text-key-only source that drives mirrored body-awareness/shadow clips
+        // without overriding controllers on the primary first-person arm skeleton.
+        bool mBodySyncOnly = false;
         // Full-loop foot contacts, computed once from this source's own keys.
         std::map<std::string, std::array<float, 2>, std::less<>> mCombatWalkPhases;
         std::map<std::weak_ptr<float>, float, std::owner_less<std::weak_ptr<float>>> mDaggerClockStarts;
@@ -1382,42 +1385,46 @@ namespace MWRender
     }
 
     std::shared_ptr<Animation::AnimSource> Animation::addSingleAnimSource(
-        const std::string& kfname, const std::string& baseModel)
+        const std::string& kfname, const std::string& baseModel, bool bodySyncOnly)
     {
         if (!mResourceSystem->getVFS()->exists(kfname))
             return nullptr;
 
         auto animsrc = std::make_shared<AnimSource>();
         animsrc->mKeyframes = mResourceSystem->getKeyframeManager()->get(VFS::Path::toNormalized(kfname));
+        animsrc->mBodySyncOnly = bodySyncOnly;
 
         if (!animsrc->mKeyframes || animsrc->mKeyframes->mTextKeys.empty()
-            || animsrc->mKeyframes->mKeyframeControllers.empty())
+            || (!bodySyncOnly && animsrc->mKeyframes->mKeyframeControllers.empty()))
             return nullptr;
 
         const NodeMap& nodeMap = getNodeMap();
         const auto& controllerMap = animsrc->mKeyframes->mKeyframeControllers;
-        for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
-             it != controllerMap.end(); ++it)
+        if (!bodySyncOnly)
         {
-            std::string bonename = Misc::StringUtils::lowerCase(it->first);
-            NodeMap::const_iterator found = nodeMap.find(bonename);
-            if (found == nodeMap.end())
+            for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
+                 it != controllerMap.end(); ++it)
             {
-                Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in " << baseModel
-                                    << " (referenced by " << kfname << ")";
-                continue;
+                std::string bonename = Misc::StringUtils::lowerCase(it->first);
+                NodeMap::const_iterator found = nodeMap.find(bonename);
+                if (found == nodeMap.end())
+                {
+                    Log(Debug::Warning) << "Warning: addAnimSource: can't find bone '" + bonename << "' in "
+                                        << baseModel << " (referenced by " << kfname << ")";
+                    continue;
+                }
+
+                osg::Node* node = found->second;
+
+                size_t blendMask = detectBlendMask(node, it->second->getName());
+
+                // clone the controller, because each Animation needs its own ControllerSource
+                osg::ref_ptr<SceneUtil::KeyframeController> cloned
+                    = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
+                cloned->setSource(mAnimationTimePtr[blendMask]);
+
+                animsrc->mControllerMap[blendMask].insert(std::make_pair(bonename, cloned));
             }
-
-            osg::Node* node = found->second;
-
-            size_t blendMask = detectBlendMask(node, it->second->getName());
-
-            // clone the controller, because each Animation needs its own ControllerSource
-            osg::ref_ptr<SceneUtil::KeyframeController> cloned
-                = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
-            cloned->setSource(mAnimationTimePtr[blendMask]);
-
-            animsrc->mControllerMap[blendMask].insert(std::make_pair(bonename, cloned));
         }
 
         mAnimSources.push_back(animsrc);
@@ -1425,6 +1432,9 @@ namespace MWRender
         mSupportedDirections.clear();
         for (const std::string& group : mAnimSources.back()->getTextKeys().getGroups())
             mSupportedAnimations.insert(group);
+
+        if (bodySyncOnly)
+            return animsrc;
 
         SceneUtil::AssignControllerSourcesVisitor assignVisitor(mAnimationTimePtr[0]);
         mObjectRoot->accept(assignVisitor);
@@ -2394,6 +2404,8 @@ namespace MWRender
             for (; state != mStates.end(); ++state)
             {
                 if (!state->second.blendMaskContains(blendMask))
+                    continue;
+                if (state->second.mSource && state->second.mSource->mBodySyncOnly)
                     continue;
 
                 if (active == mStates.end()

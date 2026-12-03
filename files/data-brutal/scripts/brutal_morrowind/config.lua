@@ -14,6 +14,9 @@ return {
     slideRunUpTime = 0.35, -- continuous forward sprint/run seconds required before sliding
     slideMinSpeedFraction = 0.80, -- required actual horizontal speed fraction during run-up
     slideMinTripSpeed = 220, -- minimum active slide speed to ragdoll-trip an NPC
+    slideMinTripTime = 0.22, -- seconds into slide before the boot is low/extended enough to trip an NPC
+    slideMinTripDistance = 95, -- horizontal glide distance required before tripping (blocks point-blank cheese)
+    slideMinTripBlend = 0.65, -- minimum slide lowering blend required for knockdown contact
     cooldown = 0.95,
     windup = 0.375,
     -- mm_player_minangle_to_medium_kick: looking down this far plays the low kick.

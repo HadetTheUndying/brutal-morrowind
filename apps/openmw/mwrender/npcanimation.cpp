@@ -1043,6 +1043,42 @@ namespace MWRender
             && mPtr == MWMechanics::getPlayer();
     }
 
+    // Match Dark Messiah brutal_fp's standing eye (0, 6.12, 124.02) and neck pitch pivot
+    // (0, 2.35, 107.26) so looking down arcs the eye forward clear of the visible chest/collar,
+    // and weapon swaps between sword, bow and crossbow have no camera offset jump.
+    const osg::Vec3f sCrossbowDmEyeXY(0.f, 6.12f, 0.f);
+    const osg::Vec3f sCrossbowDmPivotDelta(0.f, 3.775f, 16.755f);
+
+    bool NpcAnimation::useStableCrossbowCamera() const
+    {
+        return mViewMode == VM_FirstPerson && !useFullBodyFirstPerson() && !mBodyAwareness && !mShadowOnly
+            && mViewmodelSet == BrutalViewmodel_Crossbow && mPtr == MWMechanics::getPlayer()
+            && MWMechanics::brutalDmFirstPerson();
+    }
+
+    std::optional<osg::Vec3d> NpcAnimation::getStableFirstPersonEyeWorld() const
+    {
+        if (!useStableCrossbowCamera() || !mObjectRoot)
+            return std::nullopt;
+        const auto paths = mObjectRoot->getParentalNodePaths();
+        if (paths.empty())
+            return std::nullopt;
+        const osg::Vec3f pivot = mStableCrossbowEyeLocal - sCrossbowDmPivotDelta;
+        const float pitch = mGroundFinisherPitch.value_or(mPtr.getRefData().getPosition().rot[0]);
+        const osg::Quat rot(pitch, osg::Vec3f(-1, 0, 0));
+        const osg::Vec3f rotatedEye = (mStableCrossbowEyeLocal - pivot) * osg::Matrixf::rotate(rot) + pivot;
+        const float w = mSwimCameraPivotBlend * mSwimCameraPivotBlend * (3.f - 2.f * mSwimCameraPivotBlend);
+        const float swimLift = (w > 0.f && rotatedEye.z() < mStableCrossbowEyeLocal.z())
+            ? (mStableCrossbowEyeLocal.z() - rotatedEye.z()) * w
+            : 0.f;
+        osg::Vec3f offset = mFirstPersonOffset + liveBodyEyeOffset();
+        offset.x() += sCrossbowDmEyeXY.x() - mStableCrossbowEyeLocal.x();
+        offset.y() += sCrossbowDmEyeXY.y() - mStableCrossbowEyeLocal.y();
+        offset.z() += swimLift + mPtr.getClass().getCreatureStats(mPtr).mBrutalBackstabEyeLift - mGroundFinisherLowering;
+        const osg::Vec3f local = rotatedEye + offset;
+        return osg::Vec3d(local) * osg::computeLocalToWorld(paths.front());
+    }
+
     void NpcAnimation::setViewMode(NpcAnimation::ViewMode viewMode)
     {
         assert(viewMode != VM_HeadOnly);
@@ -1529,8 +1565,12 @@ namespace MWRender
         // classic mode reaches the original first-person skeleton and animations.
         const bool brutalPlayerArms = is1stPerson && !mBodyAwareness && mPtr == MWMechanics::getPlayer()
             && MWMechanics::brutalDmFirstPerson();
+        mViewmodelSet = brutalPlayerArms ? brutalViewmodelSet() : BrutalViewmodel_Default;
         constexpr VFS::Path::NormalizedView brutalSkeleton("meshes/brutal_fp/xbase_anim.1st.nif");
-        const bool brutalRig = brutalPlayerArms && mResourceSystem->getVFS()->exists(brutalSkeleton);
+        // Crossbows keep vanilla first-person animations; running them on the Dark Messiah
+        // viewmodel skeleton mixes DM lower-body pelvis motion with vanilla upper-body tracks.
+        const bool brutalRig = brutalPlayerArms && mViewmodelSet != BrutalViewmodel_Crossbow
+            && mResourceSystem->getVFS()->exists(brutalSkeleton);
         std::string smodel = brutalRig ? std::string(brutalSkeleton.value()) : defaultSkeleton;
         bool isCustomModel = false;
         if (!is1stPerson && !isWerewolf && !mNpc->mModel.empty())
@@ -1542,8 +1582,26 @@ namespace MWRender
 
         setObjectRoot(smodel, true, true, false);
 
-        mViewmodelSet = is1stPerson && mPtr == MWMechanics::getPlayer() && MWMechanics::brutalDmFirstPerson()
-            ? brutalViewmodelSet() : BrutalViewmodel_Default;
+        mStableCrossbowEyeLocal = osg::Vec3f(0.f, 0.f, 124.37f);
+        if (mViewmodelSet == BrutalViewmodel_Crossbow && mObjectRoot)
+        {
+            const osg::Node* cam = getNode("Camera");
+            if (!cam)
+                cam = getNode("Head");
+            if (cam)
+            {
+                osg::Matrixf local;
+                const osg::Node* cur = cam;
+                while (cur && cur != mObjectRoot.get())
+                {
+                    if (const auto* mt = dynamic_cast<const osg::MatrixTransform*>(cur))
+                        local = local * mt->getMatrix();
+                    cur = cur->getNumParents() > 0 ? cur->getParent(0) : nullptr;
+                }
+                if (cur == mObjectRoot.get())
+                    mStableCrossbowEyeLocal = local.getTrans();
+            }
+        }
         updateParts();
 
         if (!base.empty())
@@ -1582,6 +1640,15 @@ namespace MWRender
                 loadArrowMount();
             }
             loadAdditionalAnimations(VFS::Path::NormalizedView("meshes/brutal_fp_thrown.nif"), smodel);
+        }
+        else if (brutalPlayerArms && mViewmodelSet == BrutalViewmodel_Crossbow)
+        {
+            // Keep vanilla first-person crossbow arms untouched while exposing DM kick and slide
+            // groups/timings so Lua/C++ gameplay and mirrored visible-body animations work normally.
+            for (const char* kf : { "animations/brutal_firstperson/brutal_slide.kf",
+                     "animations/brutal_firstperson/brutal_kick1h.kf",
+                     "animations/brutal_firstperson/brutal_kick1h_low.kf" })
+                addSingleAnimSource(kf, smodel, true);
         }
 
         if (is1stPerson)
@@ -2143,13 +2210,17 @@ namespace MWRender
 
         // Only stance and locomotion move the eye with the torso. Actions already carry
         // their authored eye motion in the arm rig's camera carrier, so the body's action
-        // pose is held rather than added a second time.
-        const auto passive = [](std::string_view group) {
+        // pose is held rather than added a second time. Crossbows use the vanilla arm rig
+        // without a camera carrier, so let kicks follow the visible body's authored lean.
+        const bool crossbowBodyKick = useStableCrossbowCamera();
+        const auto passive = [crossbowBodyKick](std::string_view group) {
             if (group.empty())
                 return true;
             for (std::string_view prefix : { "idle", "walk", "run", "sneak", "brutal_sprint", "turn", "swim" })
                 if (group.starts_with(prefix))
                     return true;
+            if (crossbowBodyKick && group.starts_with("brutal_kick"))
+                return true;
             return false;
         };
         const std::string_view lower = mBodyAwarenessAnimation->getActiveGroup(BoneGroup_LowerBody);
@@ -2328,6 +2399,8 @@ namespace MWRender
             wanted.insert(swimBodyGroup);
         for (const auto& [group, source] : mStates)
         {
+            if (!body.mShadowOnly && mViewmodelSet == BrutalViewmodel_Crossbow && group == "crossbow")
+                continue; // Keep visible legs/crouch stance instead of overlaying vanilla 3rd-person crossbow pose.
             if (mViewmodelSet == BrutalViewmodel_Spear && group == "weapononehand"
                 && source.mStartKey.starts_with("faststrafe"))
                 continue; // Keep the lateral step instead of overlaying forward thrust footwork.
@@ -2603,6 +2676,8 @@ namespace MWRender
         if (type == ESM::Weapon::MarksmanBow
             && mResourceSystem->getVFS()->exists(VFS::Path::NormalizedView("animations/brutal_fp_bow/bowandarrow.kf")))
             return BrutalViewmodel_Bow;
+        if (type == ESM::Weapon::MarksmanCrossbow)
+            return BrutalViewmodel_Crossbow;
         if (MWMechanics::getWeaponType(type)->mFlags & ESM::WeaponType::TwoHanded)
             return BrutalViewmodel_Default;
         if (carriesShield())
@@ -3340,6 +3415,7 @@ namespace MWRender
                 mArmPitchFactor = 1.f;
                 mArmPitchFactorInitialized = false;
                 mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
+                mFirstPersonNeckController->setPostPivotOffset(osg::Vec3f());
                 mFirstPersonNeckController->setRotationPivot(
                     osg::Vec3f(0.f, Settings::game().mFirstPersonBodyForward.get(), 124.f + mFirstPersonOffset.z()));
                 for (auto& ctrl : mFirstPersonArmPitchControllers)
@@ -3361,9 +3437,30 @@ namespace MWRender
                 mSwimCameraPivotBlend = swimPivot ? std::min(1.f, mSwimCameraPivotBlend + step)
                                                   : std::max(0.f, mSwimCameraPivotBlend - step);
                 const float w = mSwimCameraPivotBlend * mSwimCameraPivotBlend * (3.f - 2.f * mSwimCameraPivotBlend);
-                if (const auto* pivot = dynamic_cast<const osg::MatrixTransform*>(getNode("Brutal Camera Pivot")))
-                    mFirstPersonNeckController->setRotationPivot(pivot->getMatrix().getTrans());
-                mFirstPersonNeckController->setPivotTarget(getNode("Camera"), w);
+                if (useStableCrossbowCamera())
+                {
+                    const osg::Vec3f pivot = mStableCrossbowEyeLocal - sCrossbowDmPivotDelta;
+                    const float pitch = mGroundFinisherPitch.value_or(mPtr.getRefData().getPosition().rot[0]);
+                    const osg::Quat rot(pitch, osg::Vec3f(-1, 0, 0));
+                    const osg::Vec3f rotatedEye
+                        = (mStableCrossbowEyeLocal - pivot) * osg::Matrixf::rotate(rot) + pivot;
+                    const float swimLift = (w > 0.f && rotatedEye.z() < mStableCrossbowEyeLocal.z())
+                        ? (mStableCrossbowEyeLocal.z() - rotatedEye.z()) * w
+                        : 0.f;
+                    mFirstPersonNeckController->setRotationPivot(pivot);
+                    mFirstPersonNeckController->setPostPivotOffset(osg::Vec3f(
+                        sCrossbowDmEyeXY.x() - mStableCrossbowEyeLocal.x(),
+                        sCrossbowDmEyeXY.y() - mStableCrossbowEyeLocal.y(),
+                        swimLift));
+                    mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
+                }
+                else
+                {
+                    if (const auto* pivot = dynamic_cast<const osg::MatrixTransform*>(getNode("Brutal Camera Pivot")))
+                        mFirstPersonNeckController->setRotationPivot(pivot->getMatrix().getTrans());
+                    mFirstPersonNeckController->setPostPivotOffset(osg::Vec3f());
+                    mFirstPersonNeckController->setPivotTarget(getNode("Camera"), w);
+                }
 
                 const float pitch = mPtr.getRefData().getPosition().rot[0];
                 const float target = targetFirstPersonArmPitchFactor(pitch);
@@ -3401,6 +3498,7 @@ namespace MWRender
                 mArmPitchFactor = 1.f;
                 mArmPitchFactorInitialized = false;
                 mFirstPersonNeckController->setPivotTarget(nullptr, 0.f);
+                mFirstPersonNeckController->setPostPivotOffset(osg::Vec3f());
                 for (auto& ctrl : mFirstPersonArmPitchControllers)
                     if (ctrl)
                         ctrl->setEnabled(false);
