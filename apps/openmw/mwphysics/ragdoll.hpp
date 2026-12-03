@@ -81,6 +81,7 @@ namespace MWPhysics
         float findKickPart(const osg::Vec3f& origin, const osg::Vec3f& forward, float reach, float minimumDot,
             std::size_t& part, osg::Vec3f& point) const;
         bool isDetachedHeadPart(std::size_t part) const;
+        unsigned fragmentIndex(std::size_t part) const;
         static constexpr unsigned HeadFragment = 16;
         unsigned detachedFragment(const btCollisionObject* body) const;
         std::vector<btRigidBody*> detachedBodies(unsigned fragment) const;
@@ -91,6 +92,9 @@ namespace MWPhysics
         bool applyKick(std::size_t part, const osg::Vec3f& velocity, const osg::Vec3f& point);
         bool applyCorpseImpulse(std::size_t part, const osg::Vec3f& point,
             const osg::Vec3f& localDeltaV, const osg::Vec3f& carryDeltaV, bool isMelee);
+        bool applyCorpseImpulseAtPoint(const osg::Vec3f& point,
+            const osg::Vec3f& localDeltaV, const osg::Vec3f& carryDeltaV, bool isMelee,
+            unsigned ignoredFragmentMask = 0);
         int kickCount() const { return mKickCount; }
         std::map<std::string, double> getEnhancementState() const;
         bool applyImpact(std::size_t part, const osg::Vec3f& point, const osg::Vec3f& impulse,

@@ -80,9 +80,20 @@ namespace MWPhysics
             RagdollFootContact contact;
             unsigned nudgedMask = 0;
         };
+        struct RagdollBroadphaseHit
+        {
+            std::size_t boxIndex = 0;
+            const btRigidBody* body = nullptr;
+            const MWWorld::LiveCellRefBase* ref = nullptr;
+        };
+        void queryRagdollBodiesInAabbs(const std::vector<std::pair<btVector3, btVector3>>& boxes,
+            std::vector<RagdollBroadphaseHit>& hits) const;
         void applyRagdollFootNudges(std::vector<RagdollFootQuery>& queries);
         bool applyRagdollCorpseImpulse(btActionInterface* action, std::size_t part, const btVector3& point,
             const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee);
+        bool applyRagdollCorpseImpulseAtPoint(btActionInterface* action, const btVector3& point,
+            const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee,
+            unsigned ignoredFragmentMask = 0);
         std::map<std::string, double> readRagdollControl(btActionInterface* action) const;
         struct SuperKickActor
         {

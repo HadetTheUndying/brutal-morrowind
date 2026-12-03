@@ -15,6 +15,7 @@
 #include <BulletCollision/BroadphaseCollision/btOverlappingPairCache.h>
 #include <BulletCollision/CollisionDispatch/btCollisionWorld.h>
 #include <BulletCollision/CollisionShapes/btConvexShape.h>
+#include <BulletCollision/CollisionShapes/btCylinderShape.h>
 #include <BulletCollision/NarrowPhaseCollision/btGjkPairDetector.h>
 #include <BulletCollision/NarrowPhaseCollision/btGjkEpaPenetrationDepthSolver.h>
 #include <BulletCollision/NarrowPhaseCollision/btPointCollector.h>
@@ -423,7 +424,10 @@ namespace MWPhysics
         unsigned footNudge(const RagdollFootContact& contact) override
         {
             if (mBodies.empty() || !RagdollEnhancement::finite(contact.position)
-                || !RagdollEnhancement::finite(contact.velocity) || contact.radius <= 0)
+                || !RagdollEnhancement::finite(contact.velocity)
+                || !std::isfinite(contact.radius) || contact.radius <= 0
+                || !std::isfinite(contact.zMin) || !std::isfinite(contact.zMax)
+                || contact.zMax < contact.zMin)
                 return 0;
             const btScalar speedXY = btSqrt(contact.velocity.x() * contact.velocity.x()
                 + contact.velocity.y() * contact.velocity.y());
@@ -432,6 +436,10 @@ namespace MWPhysics
             const btVector3 moveDir(contact.velocity.x() / speedXY, contact.velocity.y() / speedXY, 0);
             const btScalar radiusSq = contact.radius * contact.radius;
             const btVector3 footRef(contact.position.x(), contact.position.y(), contact.position.z() + btScalar(10));
+            const btScalar footHalfHeight = btMax(btScalar(0.5) * (contact.zMax - contact.zMin), btScalar(0.01));
+            const btScalar footMidZ = btScalar(0.5) * (contact.zMin + contact.zMax);
+            btTransform footTransform = btTransform::getIdentity();
+            footTransform.setOrigin(btVector3(contact.position.x(), contact.position.y(), footMidZ));
 
             struct Candidate
             {
@@ -474,8 +482,36 @@ namespace MWPhysics
                         continue;
                 }
 
-                const btScalar cz = btClamped(footRef.z(), bMin.z(), bMax.z());
-                const btVector3 hitPoint(cx, cy, cz);
+                btVector3 hitPoint(cx, cy, btClamped(footRef.z(), bMin.z(), bMax.z()));
+                const btCollisionShape* shape = body->getCollisionShape();
+                if (!shape)
+                    continue;
+                if (shape->isConvex())
+                {
+                    // AABB overlap alone overestimates tilted long limbs (empty AABB corners).
+                    // Verify actual surface contact against the actor's vertical foot cylinder.
+                    btCylinderShapeZ footShape(btVector3(contact.radius, contact.radius, footHalfHeight));
+                    const btScalar maxMargin = btMin(contact.radius, footHalfHeight) * btScalar(0.25);
+                    if (footShape.getMargin() > maxMargin)
+                        footShape.setMargin(maxMargin);
+                    btVoronoiSimplexSolver simplex;
+                    btGjkEpaPenetrationDepthSolver penetration;
+                    btGjkPairDetector detector(static_cast<const btConvexShape*>(shape),
+                        &footShape, &simplex, &penetration);
+                    btDiscreteCollisionDetectorInterface::ClosestPointInput input;
+                    input.m_transformA = body->getWorldTransform();
+                    input.m_transformB = footTransform;
+                    btPointCollector result;
+                    detector.getClosestPoints(input, result, nullptr);
+                    if (!result.m_hasResult || !std::isfinite(result.m_distance)
+                        || result.m_distance > btScalar(0))
+                        continue;
+                    const btVector3 contactOnBody
+                        = result.m_pointInWorld + result.m_normalOnBInWorld * result.m_distance;
+                    if (RagdollEnhancement::finite(contactOnBody))
+                        hitPoint = contactOnBody;
+                }
+
                 const btScalar distSq = (hitPoint - footRef).length2();
                 if (!(touchedMask & (1u << frag)) || distSq < best[frag].distSq)
                 {
@@ -672,6 +708,33 @@ namespace MWPhysics
             else
                 ++mThrownCorpseHitCount;
             return true;
+        }
+
+        bool corpseImpulseAtPoint(const btVector3& point,
+            const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee,
+            unsigned ignoredFragmentMask = 0) override
+        {
+            if (mBodies.empty() || !RagdollEnhancement::finite(point))
+                return false;
+            std::size_t bestPart = mBodies.size();
+            btScalar bestDist2 = BT_LARGE_FLOAT;
+            for (std::size_t i = 0; i < mBodies.size(); ++i)
+            {
+                const btRigidBody* body = mBodies[i];
+                if (!body || !body->isInWorld())
+                    continue;
+                const btScalar d2 = (body->getWorldTransform().getOrigin() - point).length2();
+                if (std::isfinite(d2) && d2 < bestDist2)
+                {
+                    bestDist2 = d2;
+                    bestPart = i;
+                }
+            }
+            if (bestPart >= mBodies.size())
+                return false;
+            if (ignoredFragmentMask & (1u << fragmentIndex(bestPart)))
+                return false;
+            return corpseImpulse(bestPart, point, localDeltaV, carryDeltaV, isMelee);
         }
 
         void inherit(const RagdollStepAction& previous, btTypedConstraint* removed,

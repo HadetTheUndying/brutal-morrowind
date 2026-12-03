@@ -1710,6 +1710,19 @@ namespace MWPhysics
         return true;
     }
 
+    namespace
+    {
+        unsigned heldFragmentBitMask(unsigned heldFragment)
+        {
+            if (heldFragment == Ragdoll::HeadFragment) return 1u << 6;
+            if (heldFragment == 1u) return 1u << 1;
+            if (heldFragment == 2u) return 1u << 2;
+            if (heldFragment == 4u) return 1u << 3;
+            if (heldFragment == 8u) return 1u << 4;
+            return 0u;
+        }
+    }
+
     bool PhysicsSystem::applyProjectileRagdollHit(const MWWorld::Ptr& target, const osg::Vec3f& hitPosition,
         const osg::Vec3f& velocity, const MWWorld::Ptr& projectile)
     {
@@ -1727,28 +1740,8 @@ namespace MWPhysics
         if (speed < 1.f)
             return false;
 
-        const auto& bodies = ragIt->second->getCollisionBodies();
-        if (bodies.empty())
-            return false;
-
-        std::size_t bestPart = 0;
-        float bestDist2 = std::numeric_limits<float>::max();
-        for (std::size_t i = 0; i < bodies.size(); ++i)
-        {
-            const btCollisionObject* obj = bodies[i];
-            if (!obj)
-                continue;
-            const osg::Vec3f origin = Misc::Convert::toOsg(obj->getWorldTransform().getOrigin());
-            const float d2 = (origin - hitPosition).length2();
-            if (d2 < bestDist2)
-            {
-                bestDist2 = d2;
-                bestPart = i;
-            }
-        }
-        if (target == mHeldObject && mHeldFragment != 0
-            && ragIt->second->detachedFragment(bodies[bestPart]) == mHeldFragment)
-            return false;
+        const unsigned heldMask = (target == mHeldObject && mHeldFragment != 0)
+            ? heldFragmentBitMask(mHeldFragment) : 0u;
 
         float weight = 0.2f;
         if (!projectile.isEmpty())
@@ -1767,7 +1760,7 @@ namespace MWPhysics
         }
         const osg::Vec3f localDeltaV = pushDir * localSpeed + osg::Vec3f(0.f, 0.f, 14.f);
         const osg::Vec3f carryDeltaV = pushDir * carrySpeed + osg::Vec3f(0.f, 0.f, 6.f);
-        return ragIt->second->applyCorpseImpulse(bestPart, hitPosition, localDeltaV, carryDeltaV, true);
+        return ragIt->second->applyCorpseImpulseAtPoint(hitPosition, localDeltaV, carryDeltaV, true, heldMask);
     }
 
     void PhysicsSystem::sampleNpcRagdollAnimation(float duration)
@@ -2173,77 +2166,85 @@ namespace MWPhysics
         if (movers.empty())
             return;
 
-        auto heldFragmentBitMask = [](unsigned heldFragment) -> unsigned {
-            if (heldFragment == Ragdoll::HeadFragment) return 1u << 6;
-            if (heldFragment == 1u) return 1u << 1;
-            if (heldFragment == 2u) return 1u << 2;
-            if (heldFragment == 4u) return 1u << 3;
-            if (heldFragment == 8u) return 1u << 4;
-            return 0u;
-        };
+        // Query Bullet's dynamic broadphase once across all moving actors so both
+        // intact corpses and far-flung detached fragments are filtered spatially by
+        // their actual world AABBs before ever taking the exclusive physics lock.
+        std::vector<std::pair<btVector3, btVector3>> footBoxes;
+        footBoxes.reserve(movers.size());
+        for (const auto& mover : movers)
+        {
+            footBoxes.emplace_back(
+                btVector3(mover.position.x() - mover.radius, mover.position.y() - mover.radius, mover.zMin),
+                btVector3(mover.position.x() + mover.radius, mover.position.y() + mover.radius, mover.zMax));
+        }
+
+        std::vector<PhysicsTaskScheduler::RagdollBroadphaseHit> broadphaseHits;
+        mTaskScheduler->queryRagdollBodiesInAabbs(footBoxes, broadphaseHits);
+        if (broadphaseHits.empty())
+            return;
 
         std::vector<PhysicsTaskScheduler::RagdollFootQuery> queries;
         std::vector<RagdollFootCooldownKey> queryKeys;
-        constexpr float coarseRange = 180.f;
-        constexpr float coarseRangeSq = coarseRange * coarseRange;
+        std::set<std::pair<std::size_t, const MWWorld::LiveCellRefBase*>> queuedPairs;
 
-        for (const auto& [ragRef, ragdoll] : mRagdolls)
+        for (const auto& hit : broadphaseHits)
         {
-            if (!ragdoll || mPushRagdolls.contains(ragRef))
+            if (hit.boxIndex >= movers.size() || !hit.ref || !hit.body)
                 continue;
-            btActionInterface* action = ragdoll->getStepAction();
+            const auto pairKey = std::make_pair(hit.boxIndex, hit.ref);
+            if (queuedPairs.contains(pairKey))
+                continue;
+            const auto ragIt = mRagdolls.find(hit.ref);
+            if (ragIt == mRagdolls.end() || !ragIt->second || mPushRagdolls.contains(hit.ref))
+                continue;
+            const auto& ragdoll = *ragIt->second;
+            btActionInterface* action = ragdoll.getStepAction();
             if (!action)
                 continue;
-            const auto ragPtr = ragdoll->getPtr();
+            const auto ragPtr = ragdoll.getPtr();
             if (!ragPtr.isInCell() || !ragPtr.getRefData().isEnabled())
                 continue;
             const auto& stats = ragPtr.getClass().getCreatureStats(ragPtr);
             if (!stats.isDead() || stats.mBrutalGroundFinisherVictim)
                 continue;
-            const ESM::RefId ragWorldSpace = ragPtr.getCell()->getCell()->getWorldSpace();
-            const bool hasDetached = ragdoll->isTorsoDetached() || ragdoll->getSeveredLimbsMask() != 0
-                || (!ragdoll->getHeadState().empty() && ragdoll->getHeadState().front().x() != 0.f);
-            const osg::Vec3f ragPos = ragPtr.getRefData().getPosition().asVec3();
+            const auto& mover = movers[hit.boxIndex];
+            if (mover.worldSpace != ragPtr.getCell()->getCell()->getWorldSpace())
+                continue;
+
+            const auto& bodies = ragdoll.getCollisionBodies();
+            const auto bodyIt = std::find(bodies.begin(), bodies.end(), hit.body);
+            if (bodyIt == bodies.end())
+                continue;
+            const std::size_t part = static_cast<std::size_t>(std::distance(bodies.begin(), bodyIt));
+            const unsigned fragBit = 1u << ragdoll.fragmentIndex(part);
+
             const unsigned heldMask = (ragPtr == mHeldObject && mHeldFragment != 0)
                 ? heldFragmentBitMask(mHeldFragment) : 0u;
-
-            for (const auto& mover : movers)
+            const RagdollFootCooldownKey key{ mover.ref, hit.ref };
+            unsigned cooldownMask = 0u;
+            if (const auto cdIt = mRagdollFootCooldowns.find(key); cdIt != mRagdollFootCooldowns.end())
             {
-                if (mover.worldSpace != ragWorldSpace)
-                    continue;
-                if (!hasDetached)
-                {
-                    const float dx = mover.position.x() - ragPos.x();
-                    const float dy = mover.position.y() - ragPos.y();
-                    const float dz = mover.position.z() - ragPos.z();
-                    if (dx * dx + dy * dy > coarseRangeSq || std::abs(dz) > 120.f)
-                        continue;
-                }
-                const RagdollFootCooldownKey key{ mover.ref, ragRef };
-                unsigned cooldownMask = 0u;
-                if (const auto cdIt = mRagdollFootCooldowns.find(key); cdIt != mRagdollFootCooldowns.end())
-                {
-                    const auto& activeTimers = mover.sliding ? cdIt->second.slide : cdIt->second.walk;
-                    for (unsigned frag = 0; frag < 7; ++frag)
-                        if (activeTimers[frag] > 0.f)
-                            cooldownMask |= (1u << frag);
-                }
-                const unsigned ignoredMask = heldMask | cooldownMask;
-                if (!hasDetached && (ignoredMask & 1u) != 0)
-                    continue;
-
-                PhysicsTaskScheduler::RagdollFootQuery query;
-                query.action = action;
-                query.contact.position = Misc::Convert::toBullet(mover.position);
-                query.contact.velocity = Misc::Convert::toBullet(mover.velocity);
-                query.contact.radius = mover.radius;
-                query.contact.zMin = mover.zMin;
-                query.contact.zMax = mover.zMax;
-                query.contact.ignoredFragmentMask = ignoredMask;
-                query.contact.sliding = mover.sliding;
-                queries.push_back(query);
-                queryKeys.push_back(key);
+                const auto& activeTimers = mover.sliding ? cdIt->second.slide : cdIt->second.walk;
+                for (unsigned frag = 0; frag < 7; ++frag)
+                    if (activeTimers[frag] > 0.f)
+                        cooldownMask |= (1u << frag);
             }
+            const unsigned ignoredMask = heldMask | cooldownMask;
+            if ((ignoredMask & fragBit) != 0)
+                continue;
+
+            queuedPairs.insert(pairKey);
+            PhysicsTaskScheduler::RagdollFootQuery query;
+            query.action = action;
+            query.contact.position = Misc::Convert::toBullet(mover.position);
+            query.contact.velocity = Misc::Convert::toBullet(mover.velocity);
+            query.contact.radius = mover.radius;
+            query.contact.zMin = mover.zMin;
+            query.contact.zMax = mover.zMax;
+            query.contact.ignoredFragmentMask = ignoredMask;
+            query.contact.sliding = mover.sliding;
+            queries.push_back(query);
+            queryKeys.push_back(key);
         }
 
         if (queries.empty())

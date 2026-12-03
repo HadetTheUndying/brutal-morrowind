@@ -1133,6 +1133,17 @@ namespace MWPhysics
         return mHeadDetached && part == sHeadPart;
     }
 
+    unsigned Ragdoll::fragmentIndex(std::size_t part) const
+    {
+        if (isDetachedHeadPart(part))
+            return 6;
+        if (const unsigned limb = LimbSevering::fragment(part, mSeveredLimbsMask))
+            return limb;
+        if (mTorsoDetached && part >= 1 && part <= 6)
+            return 5;
+        return 0;
+    }
+
     unsigned Ragdoll::detachedFragment(const btCollisionObject* body) const
     {
         const auto found = std::find(mBodies.begin(), mBodies.end(), body);
@@ -1200,6 +1211,16 @@ namespace MWPhysics
         return mTaskScheduler->applyRagdollCorpseImpulse(mJointFriction.get(), part,
             Misc::Convert::toBullet(point), Misc::Convert::toBullet(localDeltaV * mKickScale),
             Misc::Convert::toBullet(carryDeltaV * mKickScale), isMelee);
+    }
+
+    bool Ragdoll::applyCorpseImpulseAtPoint(const osg::Vec3f& point,
+        const osg::Vec3f& localDeltaV, const osg::Vec3f& carryDeltaV, bool isMelee,
+        unsigned ignoredFragmentMask)
+    {
+        if (!mRegistered || mParts.empty()) return false;
+        return mTaskScheduler->applyRagdollCorpseImpulseAtPoint(mJointFriction.get(),
+            Misc::Convert::toBullet(point), Misc::Convert::toBullet(localDeltaV * mKickScale),
+            Misc::Convert::toBullet(carryDeltaV * mKickScale), isMelee, ignoredFragmentMask);
     }
 
     bool Ragdoll::startSuperKick(std::uint64_t token, std::uint64_t kickId, const osg::Vec3f& velocity,

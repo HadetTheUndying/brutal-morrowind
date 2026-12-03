@@ -140,39 +140,24 @@ local function weaponSkillDamageMultiplier(skill)
     return 1 + 0.20 * (2 * t - t * t)
 end
 
--- Keep in sync with MWMechanics::BrutalDifficulty in apps/openmw/mwmechanics/difficultyscaling.hpp.
-local DIFF_MIN, DIFF_MAX = -100, 100
-local DIFF_EASY_OUT_BONUS, DIFF_EASY_IN_REDUCTION = 0.15, 0.20
-local DIFF_HARD_OUT_REDUCTION, DIFF_HARD_IN_BONUS = 0.25, 1.25
-
-local function brutalDifficultyMultiplier(attacker, defendant)
-    local attackerIsPlayer = (attacker ~= nil and types.Player.objectIsInstance(attacker)) == true
-    local defendantIsPlayer = (defendant ~= nil and types.Player.objectIsInstance(defendant)) == true
-    if attackerIsPlayer == defendantIsPlayer then return 1 end
-    local raw = math.max(DIFF_MIN, math.min(DIFF_MAX, core.getGameDifficulty()))
-    local term = raw * 0.01
-    if defendantIsPlayer then
-        return term >= 0 and (1 + DIFF_HARD_IN_BONUS * term) or (1 + DIFF_EASY_IN_REDUCTION * term)
-    end
-    return term >= 0 and (1 - DIFF_HARD_OUT_REDUCTION * term) or (1 - DIFF_EASY_OUT_BONUS * term)
-end
-
 interface.adjustDamageForDifficulty = function(attack, defendant)
     local target = defendant or self
+    previous.adjustDamageForDifficulty(attack, target)
     local multiplier = rangedDamageMultiplier[attack.brutalRangedZone]
     if attack.brutalWeaponDamageSkill then
         multiplier = (multiplier or 1) * weaponSkillDamageMultiplier(attack.brutalWeaponDamageSkill)
     end
-    if settings.get('enabled') then
-        if attack.damage and attack.damage.health then
-            local preDifficulty = attack.damage.health * (multiplier or 1)
-            attack.brutalPreDifficultyDamage = preDifficulty
-            attack.damage.health = preDifficulty * brutalDifficultyMultiplier(attack.attacker, target)
-        end
-    else
-        previous.adjustDamageForDifficulty(attack, target)
-        if multiplier and attack.damage and attack.damage.health then
+    if attack.damage and attack.damage.health then
+        if multiplier then
             attack.damage.health = attack.damage.health * multiplier
+        end
+        if settings.get('enabled') then
+            local diffMult = attack.brutalDifficultyMultiplier
+            if type(diffMult) == 'number' and diffMult > 0 then
+                attack.brutalPreDifficultyDamage = attack.damage.health / diffMult
+            else
+                attack.brutalPreDifficultyDamage = attack.damage.health
+            end
         end
     end
     -- Apply lethal damage after armor and difficulty so the normal hit owns the

@@ -1913,6 +1913,54 @@ namespace MWPhysics
         return static_cast<RagdollStepAction*>(action)->kick(part, point, velocity, id);
     }
 
+    void PhysicsTaskScheduler::queryRagdollBodiesInAabbs(
+        const std::vector<std::pair<btVector3, btVector3>>& boxes,
+        std::vector<RagdollBroadphaseHit>& hits) const
+    {
+        hits.clear();
+        if (boxes.empty() || !mCollisionWorld)
+            return;
+        MaybeSharedLock lock(mCollisionWorldMutex, mLockingPolicy);
+        if (mRagdollTransforms.empty())
+            return;
+        btBroadphaseInterface* broadphase = mCollisionWorld->getBroadphase();
+        if (!broadphase)
+            return;
+        struct RagdollAabbCallback final : btBroadphaseAabbCallback
+        {
+            const std::unordered_map<const btRigidBody*, RagdollTransformHistory>& ragdolls;
+            std::size_t boxIndex = 0;
+            std::vector<RagdollBroadphaseHit>& out;
+            RagdollAabbCallback(const std::unordered_map<const btRigidBody*, RagdollTransformHistory>& map,
+                std::vector<RagdollBroadphaseHit>& hitsOut)
+                : ragdolls(map)
+                , out(hitsOut)
+            {
+            }
+            bool process(const btBroadphaseProxy* proxy) override
+            {
+                if (!proxy || !(proxy->m_collisionFilterGroup & CollisionType_Dynamic))
+                    return true;
+                const auto* obj = static_cast<const btCollisionObject*>(proxy->m_clientObject);
+                const auto* body = btRigidBody::upcast(obj);
+                if (!body || !ragdolls.contains(body))
+                    return true;
+                if (const auto* holder = static_cast<const PtrHolder*>(body->getUserPointer()))
+                {
+                    if (const auto* ref = holder->getPtr().mRef)
+                        out.push_back(RagdollBroadphaseHit{ boxIndex, body, ref });
+                }
+                return true;
+            }
+        };
+        RagdollAabbCallback callback(mRagdollTransforms, hits);
+        for (std::size_t i = 0; i < boxes.size(); ++i)
+        {
+            callback.boxIndex = i;
+            broadphase->aabbTest(boxes[i].first, boxes[i].second, callback);
+        }
+    }
+
     void PhysicsTaskScheduler::applyRagdollFootNudges(std::vector<RagdollFootQuery>& queries)
     {
         if (queries.empty())
@@ -1932,6 +1980,17 @@ namespace MWPhysics
             return false;
         MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
         return static_cast<RagdollStepAction*>(action)->corpseImpulse(part, point, localDeltaV, carryDeltaV, isMelee);
+    }
+
+    bool PhysicsTaskScheduler::applyRagdollCorpseImpulseAtPoint(btActionInterface* action,
+        const btVector3& point, const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee,
+        unsigned ignoredFragmentMask)
+    {
+        if (!action)
+            return false;
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
+        return static_cast<RagdollStepAction*>(action)->corpseImpulseAtPoint(
+            point, localDeltaV, carryDeltaV, isMelee, ignoredFragmentMask);
     }
 
     std::map<std::string, double> PhysicsTaskScheduler::readRagdollControl(btActionInterface* action) const
