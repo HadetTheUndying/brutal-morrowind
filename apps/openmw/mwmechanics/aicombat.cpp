@@ -1640,7 +1640,8 @@ namespace MWMechanics
             return;
         }
         const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
-        const bool exhausted = Settings::game().mBrutalStamina && stats.getFatigue().getCurrent() <= 0.f;
+        const bool exhausted = Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat
+            && stats.getFatigue().getCurrent() <= 0.f;
         const bool able = !stats.isDead() && !stats.isParalyzed() && !stats.getKnockedDown()
             && !stats.mBrutalClinchActive && now >= stats.mBrutalGuardBrokenUntil && !exhausted && mLOS;
         if (mDmCounterTarget.ptrOrEmpty() != target)
@@ -2067,7 +2068,7 @@ namespace MWMechanics
                     const bool hasRight = characterController.hasBrutalNpcAction(BrutalNpcAction::AttackRight);
                     const bool hasFast = characterController.hasBrutalNpcAction(BrutalNpcAction::AttackFast)
                         && distToBounds <= 95.f
-                        && (!Settings::game().mBrutalStamina
+                        && (!(Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat)
                             || stats.getFatigue().getCurrent() >= std::max(1.f, stats.getFatigue().getBase() * 0.20f));
                     if (hasRight || hasFast)
                     {

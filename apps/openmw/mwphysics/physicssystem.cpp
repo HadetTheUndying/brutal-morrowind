@@ -53,6 +53,7 @@
 
 #include "../mwbase/luamanager.hpp"
 #include "../mwmechanics/actorutil.hpp"
+#include "../mwmechanics/brutalstamina.hpp"
 #include "../mwmechanics/creaturestats.hpp"
 #include "../mwmechanics/character.hpp"
 #include "../mwmechanics/damagesourcetype.hpp"
@@ -60,6 +61,7 @@
 #include "../mwmechanics/movement.hpp"
 
 #include "../mwworld/cellstore.hpp"
+#include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 
@@ -101,8 +103,35 @@ namespace
         }
 
         // Decrease fatigue
-        if (!isPlayer || (!Settings::game().mBrutalStamina
-                && !MWBase::Environment::get().getWorld()->getGodModeState()))
+        const auto& game = Settings::game();
+        const bool godMode = isPlayer && MWBase::Environment::get().getWorld()->getGodModeState();
+        const int jumpMode = (!isPlayer || !game.mBrutalEnabled || !game.mBrutalStamina)
+            ? 2
+            : game.mBrutalStaminaJump.get();
+        if (!godMode && jumpMode == 1)
+        {
+            auto& stats = ptr.getClass().getCreatureStats(ptr);
+            const double now = MWBase::Environment::get().getWorld()->getTimeManager()->getSimulationTime();
+            // Async physics can still report grounded on the frame immediately after takeoff
+            // when jump input is held; charge Dark Messiah jump stamina once per takeoff.
+            if (now - stats.mBrutalStamina.mLastJumpAt > 0.08)
+            {
+                stats.mBrutalStamina.mLastJumpAt = now;
+                MWMechanics::DynamicStat<float> fatigue = stats.getFatigue();
+                const float normalizedEncumbrance = std::clamp(ptr.getClass().getNormalizedEncumbrance(ptr), 0.f, 1.f);
+                const float acrobatics = ptr.getClass().getSkill(ptr, ESM::Skill::Acrobatics);
+                const float cost = std::max(0.f, fatigue.getBase())
+                    * MWMechanics::BrutalStamina::jumpFraction(acrobatics, normalizedEncumbrance);
+                if (fatigue.getCurrent() > 0.f)
+                {
+                    fatigue.setCurrent(std::max(0.f, fatigue.getCurrent() - cost));
+                    stats.setFatigue(fatigue);
+                }
+            }
+            stats.mBrutalStamina.mRecoveryUntil
+                = std::max(stats.mBrutalStamina.mRecoveryUntil, now + MWMechanics::BrutalStamina::RecoveryDelay);
+        }
+        else if (!godMode && jumpMode == 2)
         {
             const MWWorld::Store<ESM::GameSetting>& gmst
                 = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();

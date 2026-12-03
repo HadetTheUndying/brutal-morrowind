@@ -574,10 +574,16 @@ namespace MWMechanics
             return std::max(0.f, fatigue.getBase()) * fraction;
         }
 
+        bool brutalCombatStaminaEnabled()
+        {
+            const auto& game = Settings::game();
+            return game.mBrutalStamina && game.mBrutalStaminaCombat;
+        }
+
         float defenderBlockStaminaCost(const MWWorld::Ptr& blocker, float fraction, bool melee = true)
         {
             const auto& game = Settings::game();
-            float multiplier = game.mBrutalEnabled && game.mBrutalStamina
+            float multiplier = game.mBrutalEnabled && brutalCombatStaminaEnabled()
                 ? BrutalStamina::blockSkillMultiplier(blocker.getClass().getSkill(blocker, ESM::Skill::Block))
                 : 1.f;
             if (game.mBrutalEnabled && melee && blocker != getPlayer() && blocker.getClass().isNpc())
@@ -587,7 +593,7 @@ namespace MWMechanics
 
         bool canAbsorbChargedAttack(const MWWorld::Ptr& blocker)
         {
-            if (!Settings::game().mBrutalStamina || MWBase::Environment::get().getWorld()->getGodModeState())
+            if (!brutalCombatStaminaEnabled() || MWBase::Environment::get().getWorld()->getGodModeState())
                 return true;
             return blocker.getClass().getCreatureStats(blocker).getFatigue().getCurrent()
                 >= defenderBlockStaminaCost(blocker, heavyBlockStaminaFraction);
@@ -601,7 +607,7 @@ namespace MWMechanics
             bool activeGuard = true)
         {
             ++blocker.getClass().getCreatureStats(blocker).mBrutalGuardBlocks;
-            if (!Settings::game().mBrutalStamina)
+            if (!brutalCombatStaminaEnabled())
                 return;
             const auto spend = [](const MWWorld::Ptr& actor, float amount) {
                 if (actor == getPlayer() && MWBase::Environment::get().getWorld()->getGodModeState())
@@ -813,7 +819,7 @@ namespace MWMechanics
             float fatigueLoss = fFatigueBlockBase + normalizedEncumbrance * fFatigueBlockMult;
             if (!weapon.isEmpty())
                 fatigueLoss += weapon.getClass().getWeight(weapon) * attackStrength * fWeaponFatigueBlockMult;
-            if (attacker == getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina)
+            if (attacker == getPlayer() && Settings::game().mBrutalEnabled && brutalCombatStaminaEnabled())
                 spendBrutalBlockStamina(attacker, blocker, brutalGuardBreakingAttack(attacker, attackStrength), false, false);
             else
             {
@@ -833,7 +839,7 @@ namespace MWMechanics
 
     bool isBrutalMeleeExhausted(const MWWorld::Ptr& actor)
     {
-        if (actor != getPlayer() || !Settings::game().mBrutalEnabled || !Settings::game().mBrutalStamina
+        if (actor != getPlayer() || !Settings::game().mBrutalEnabled || !brutalCombatStaminaEnabled()
             || MWBase::Environment::get().getWorld()->getGodModeState())
             return false;
         const auto& stats = actor.getClass().getCreatureStats(actor);
@@ -842,7 +848,7 @@ namespace MWMechanics
 
     bool isBrutalWeakMeleeStrike(const MWWorld::Ptr& actor)
     {
-        return actor == getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina
+        return actor == getPlayer() && Settings::game().mBrutalEnabled && brutalCombatStaminaEnabled()
             && !MWBase::Environment::get().getWorld()->getGodModeState()
             && actor.getClass().getCreatureStats(actor).mBrutalStamina.mExhaustedStrike;
     }
@@ -1050,7 +1056,7 @@ namespace MWMechanics
             // original shield-block cost instead of making shield impacts free.
             if (isBrutalWeakMeleeStrike(attacker))
                 spendBrutalBlockStamina(attacker, blocker, false, false, activeBlock);
-            else if (!Settings::game().mBrutalStamina
+            else if (!brutalCombatStaminaEnabled()
                 || (!activeBlock && !adaptiveNpc
                     && !(attacker == getPlayer() && Settings::game().mBrutalEnabled)))
             {
@@ -1137,7 +1143,7 @@ namespace MWMechanics
                 if (!sndMgr->playSound3D(target, ESM::RefId::stringRefId("Heavy Armor Hit"), 1.f, 1.f))
                     sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Sword Contact"), 1.f, 1.f);
             }
-            const float cost = Settings::game().mBrutalStamina
+            const float cost = brutalCombatStaminaEnabled()
                 ? defenderBlockStaminaCost(target, 1.5f / 9.f)
                 : 15.f;
             spendTargetFatigue(cost);
@@ -1168,7 +1174,7 @@ namespace MWMechanics
                 else
                     sndMgr->playSound3D(target, ESM::RefId::stringRefId("Brutal Kick Hit"), 1.f, 1.f);
             }
-            const float cost = Settings::game().mBrutalStamina
+            const float cost = brutalCombatStaminaEnabled()
                 ? defenderBlockStaminaCost(target, 2.5f / 9.f)
                 : 28.f;
             spendTargetFatigue(cost);
@@ -1346,7 +1352,7 @@ namespace MWMechanics
                     inventory.unequipItem(*shield);
             }
             ++stats.mBrutalGuardBlocks;
-            if (Settings::game().mBrutalStamina
+            if (brutalCombatStaminaEnabled()
                 && !(player && MWBase::Environment::get().getWorld()->getGodModeState()))
             {
                 auto fatigue = stats.getFatigue();
@@ -1795,7 +1801,8 @@ namespace MWMechanics
         const float normalizedEncumbrance = attacker.getClass().getNormalizedEncumbrance(attacker);
 
         bool godmode = attacker == MWMechanics::getPlayer() && MWBase::Environment::get().getWorld()->getGodModeState();
-        const bool kinetic = attacker == MWMechanics::getPlayer() && Settings::game().mBrutalEnabled && Settings::game().mBrutalStamina;
+        const bool kinetic = attacker == MWMechanics::getPlayer() && Settings::game().mBrutalEnabled
+            && brutalCombatStaminaEnabled();
 
         if (!godmode && kinetic && melee)
         {

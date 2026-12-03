@@ -145,7 +145,7 @@ local function update(dt)
         direction = util.vector3(direction.x,direction.y,0):normalize()
         -- Spend slide stamina up front when entering the slide (applies to misses
         -- and adrenaline/finisher slides alike).
-        if settings.get('staminaEnabled') then
+        if settings.get('staminaCombat') then
             local fatigue = types.Actor.stats.dynamic.fatigue(self)
             fatigue.current = math.max(0, fatigue.current - fatigue.base * C.slideStaminaCost / C.staminaMax)
         end

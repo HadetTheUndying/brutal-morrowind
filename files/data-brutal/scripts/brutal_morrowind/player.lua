@@ -94,7 +94,7 @@ local function tryKick()
     if cooldown > 0 then lastResult = 'cooldown'; return false, lastResult end
     -- Dark Messiah refuses a kick below its stamina reserve; the cost is paid on impact.
     local fatigue = types.Actor.stats.dynamic.fatigue(self)
-    if types.Actor.isAttackExhausted(self) or (settings.get('staminaEnabled') and fatigue.current < fatigue.base * C.kickStaminaNeeded / C.staminaMax) then
+    if types.Actor.isAttackExhausted(self) or (settings.get('staminaCombat') and fatigue.current < fatigue.base * C.kickStaminaNeeded / C.staminaMax) then
         lastResult = 'exhausted'
         ui.showMessage('Too exhausted to kick')
         return false, lastResult
@@ -135,7 +135,7 @@ end
 
 -- Stamina for a kick that landed: Dark Messiah's stamina_kick_npc or stamina_kick_all.
 local function payKick(units)
-    if not settings.get('staminaEnabled') then return end
+    if not settings.get('staminaCombat') then return end
     local fatigue = types.Actor.stats.dynamic.fatigue(self)
     fatigue.current = math.max(0, fatigue.current - fatigue.base * units / C.staminaMax)
 end
@@ -362,7 +362,7 @@ return {
             if not settings.get('slideEnabled') or not sliding() or not target or not target:isValid() or types.Actor.isDead(target)
                 or not types.Actor.objectIsInstance(target) or direction:length() < .01 then return false end
             chargeStamina = chargeStamina ~= false
-            if chargeStamina and settings.get('staminaEnabled') then
+            if chargeStamina and settings.get('staminaCombat') then
                 local fatigue = types.Actor.stats.dynamic.fatigue(self)
                 if fatigue.current < fatigue.base * C.kickStaminaNpc / C.staminaMax then return false end
             end

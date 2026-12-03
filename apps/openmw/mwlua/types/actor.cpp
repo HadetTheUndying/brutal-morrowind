@@ -498,7 +498,9 @@ namespace MWLua
                 {"npcStagger", g.mNpcHurtHealthFraction > 0.f}, {"hitRecovery", !g.mPlayerHitRecovery},
                 {"woundedNpcs", g.mBrutalWoundedNpcs}, {"npcFlee", g.mBrutalNpcFlee},
                 {"npcWeaponPickup", g.mBrutalNpcWeaponPickup},
-                {"stamina", g.mBrutalStamina}, {"wallBounce", g.mBrutalWallBounce},
+                {"stamina", g.mBrutalStamina}, {"staminaRegen", g.mBrutalStaminaRegen},
+                {"staminaCombat", g.mBrutalStaminaCombat}, {"staminaSprint", g.mBrutalStaminaSprint},
+                {"staminaVanillaMovement", g.mBrutalStaminaVanillaMovement}, {"wallBounce", g.mBrutalWallBounce},
                 {"controlsEnabled", g.mBrutalControlsEnabled}, {"slide", g.mBrutalSlide}, {"clinch", g.mBrutalClinch}, {"fastAttacks", g.mBrutalFastAttacks},
                 {"combatSounds", g.mBrutalCombatSounds}, {"heroVoice", g.mBrutalHeroVoice}, {"bloodEffects", g.mBrutalBloodEffects},
                 {"sparkEffects", g.mBrutalSparkEffects}, {"kickAlwaysRagdoll", g.mBrutalKickAlwaysRagdoll},
@@ -519,15 +521,30 @@ namespace MWLua
             context.mLuaManager->addAction(
                 [percentage] { Settings::game().mBrutalGroundFinisherHealth.set(percentage); });
         };
+        actor["setBrutalStaminaJump"] = [context](const SelfObject& self, int mode) {
+            if (self.ptr() != MWMechanics::getPlayer())
+                throw std::runtime_error("Brutal options require player SELF");
+            context.mLuaManager->addAction(
+                [mode] { Settings::game().mBrutalStaminaJump.set(std::clamp(mode, 0, 2)); });
+        };
+        actor["getBrutalStaminaJump"] = [] {
+            const auto& g = Settings::game();
+            return (g.mBrutalEnabled && g.mBrutalStamina) ? g.mBrutalStaminaJump.get() : 2;
+        };
         actor["getBrutalOption"] = [initialiseOptions](std::string name) -> bool {
             initialiseOptions();
             if (name == "physicalProjectiles")
                 name = "dynamicProps";
             if (!brutalOptions.contains(name)) throw std::runtime_error("Unknown Brutal option: " + name);
             if (name == "enabled") return brutalOptions.at(name);
-            if (!brutalOptions.at("enabled")) return name == "classicFirstPerson" || name == "classicNpcAnimations";
+            if (!brutalOptions.at("enabled"))
+                return name == "classicFirstPerson" || name == "classicNpcAnimations" || name == "staminaVanillaMovement";
             if (name == "kickAlwaysRagdoll" || name == "dismemberment")
                 return brutalOptions.at("ragdoll") && brutalOptions.at(name);
+            if (name == "staminaRegen" || name == "staminaCombat" || name == "staminaSprint")
+                return brutalOptions.at("stamina") && brutalOptions.at(name);
+            if (name == "staminaVanillaMovement")
+                return !brutalOptions.at("stamina") || brutalOptions.at(name);
             return brutalOptions.at(name);
         };
         actor["setBrutalOption"] = [context, initialiseOptions](const SelfObject& self, std::string name, bool value) {
@@ -595,8 +612,13 @@ namespace MWLua
                 g.mBrutalWoundedNpcs.set(on("woundedNpcs"));
                 g.mBrutalNpcFlee.set(on("npcFlee"));
                 g.mBrutalNpcWeaponPickup.set(on("npcWeaponPickup"));
-                g.mBrutalStamina.set(on("stamina"));
-                g.mPlayerFatigueRegenFraction.set(on("stamina") ? 1.f/18.f : 0.f);
+                const bool staminaOn = on("stamina");
+                g.mBrutalStamina.set(staminaOn);
+                g.mBrutalStaminaRegen.set(staminaOn && on("staminaRegen"));
+                g.mBrutalStaminaCombat.set(staminaOn && on("staminaCombat"));
+                g.mBrutalStaminaSprint.set(staminaOn && on("staminaSprint"));
+                g.mBrutalStaminaVanillaMovement.set(!staminaOn || on("staminaVanillaMovement"));
+                g.mPlayerFatigueRegenFraction.set(staminaOn && on("staminaRegen") ? 1.f/18.f : 0.f);
                 g.mBrutalWallBounce.set(on("wallBounce"));
                 g.mBrutalControlsEnabled.set(on("controlsEnabled"));
                 g.mBrutalSlide.set(on("slide"));

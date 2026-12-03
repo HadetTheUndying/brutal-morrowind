@@ -3,7 +3,16 @@
 local storage=require('openmw.storage')
 local vfs=require('openmw.vfs')
 local GROUP='SettingsBrutalMorrowind'
+local STAMINA_GROUP='SettingsBrutalMorrowindStamina'
 local SYNC='BrutalMorrowindRuntimeSettings'
+local STAMINA_KEYS={
+    staminaEnabled=true,
+    staminaRegen=true,
+    staminaCombat=true,
+    staminaSprint=true,
+    staminaVanillaMovement=true,
+    staminaJump=true,
+}
 local DEFAULTS={
     enabled=true,
     allowThirdPerson=false,
@@ -24,6 +33,11 @@ local DEFAULTS={
     objectGrabEnabled=true,
     movementEnabled=true,
     staminaEnabled=true,
+    staminaRegen=true,
+    staminaCombat=true,
+    staminaSprint=true,
+    staminaVanillaMovement=false,
+    staminaJump='darkMessiah',
     kickEnabled=true,
     kickAlwaysRagdoll=false,
     slideEnabled=true,
@@ -92,14 +106,23 @@ end
 local async=require('openmw.async')
 local playerContext=storage.playerSection~=nil
 local section=playerContext and storage.playerSection(GROUP) or storage.globalSection(SYNC)
+local staminaSection=playerContext and storage.playerSection(STAMINA_GROUP) or nil
 local rawValues,modeValues,effectiveValues
-local function migrateLegacyPhysics()
+local function migrateLegacySettings()
     if not playerContext then return end
     local legacy=section:get('physicalProjectiles')
-    if legacy==nil then return end
-    -- Keep the combined preference off if either old switch was off.
-    if legacy==false then section:set('dynamicProps',false) end
-    section:set('physicalProjectiles',nil)
+    if legacy~=nil then
+        -- Keep the combined preference off if either old switch was off.
+        if legacy==false then section:set('dynamicProps',false) end
+        section:set('physicalProjectiles',nil)
+    end
+    local legacyStamina=section:get('staminaEnabled')
+    if legacyStamina~=nil then
+        if staminaSection:get('staminaEnabled')==nil then
+            staminaSection:set('staminaEnabled',legacyStamina)
+        end
+        section:set('staminaEnabled',nil)
+    end
 end
 local function validate(key,value)
     local default=DEFAULTS[key]
@@ -107,6 +130,10 @@ local function validate(key,value)
     if type(value)=='number' and (value~=value or math.abs(value)==math.huge) then return default end
     if key=='firstPersonAnimations' or key=='npcAnimations' then
         return value=='morrowind' and 'morrowind' or 'darkMessiah'
+    end
+    if key=='staminaJump' then
+        if value=='off' or value=='darkMessiah' or value=='vanilla' then return value end
+        return default
     end
     if key=='ragdollWeaponDrop' or key=='groundFinisherHealth' or key=='normalDismembermentChance' then
         return math.max(0,math.min(100,math.floor(value)))
@@ -117,13 +144,24 @@ local function validate(key,value)
     return value
 end
 local function refresh()
-    local stored
-    if playerContext then stored=section:asTable()
-    else stored=section:get('values') end
+    local stored,storedStamina
+    if playerContext then
+        stored=section:asTable()
+        storedStamina=staminaSection:asTable()
+    else
+        stored=section:get('values')
+    end
     local values={}
     local changed=rawValues==nil
     for key in pairs(DEFAULTS) do
-        local value=validate(key,stored and stored[key])
+        local rawValue
+        if playerContext and STAMINA_KEYS[key] then
+            rawValue=storedStamina and storedStamina[key]
+            if rawValue==nil and key=='staminaEnabled' and stored then rawValue=stored.staminaEnabled end
+        else
+            rawValue=stored and stored[key]
+        end
+        local value=validate(key,rawValue)
         if key=='dynamicProps' and stored and stored.physicalProjectiles==false then value=false end
         -- NPC/global contexts fail closed until the player's first snapshot.
         if key=='enabled' and not playerContext and not stored then value=false end
@@ -161,11 +199,19 @@ local function refresh()
     if not effective.ragdollEnabled or not effective.kickEnabled then effective.kickAlwaysRagdoll=false end
     -- The hero's voice is part of the Dark Messiah sounds and has its own switch.
     if not effective.combatSounds then effective.heroVoice=false end
+    if not effective.staminaEnabled then
+        effective.staminaRegen=false
+        effective.staminaCombat=false
+        effective.staminaSprint=false
+        effective.staminaVanillaMovement=true
+        effective.staminaJump='vanilla'
+    end
     rawValues,modeValues,effectiveValues=values,mode,effective
     return true
 end
 refresh()
 section:subscribe(async:callback(refresh))
+if staminaSection then staminaSection:subscribe(async:callback(refresh)) end
 local function physicsAlias(key)
     return key=='physicalProjectiles' and 'dynamicProps' or key
 end
@@ -176,6 +222,7 @@ local function snapshot()
     for key,value in pairs(rawValues) do values[key]=value end
     return values
 end
-return {GROUP=GROUP,SYNC=SYNC,DEFAULTS=DEFAULTS,darkMessiahData=darkMessiahData,get=get,raw=raw,
+return {GROUP=GROUP,STAMINA_GROUP=STAMINA_GROUP,SYNC=SYNC,DEFAULTS=DEFAULTS,darkMessiahData=darkMessiahData,get=get,raw=raw,
     mode=function(key)return modeValues[physicsAlias(key)]end,snapshot=snapshot,refresh=refresh,
-    migrateLegacyPhysics=migrateLegacyPhysics,section=function() return section end}
+    migrateLegacySettings=migrateLegacySettings,migrateLegacyPhysics=migrateLegacySettings,
+    section=function() return section end,staminaSection=function() return staminaSection end}

@@ -5,8 +5,12 @@ Blank: ''
 PageDescription: "Настройте компоненты мода."
 PageDescriptionNoDarkMessiah: "Настройте компоненты мода.\n\nДанные Dark Messiah не импортированы: используются анимации Morrowind, компоненты, которым нужны анимации, звуки или текстуры Dark Messiah, выключены. Импортируйте их на странице Dark Messiah в лаунчере."
 GroupName: Настройки
+StaminaGroupName: Выносливость Dark Messiah
+StaminaGroupDescription: "Тонкая настройка правил выносливости Dark Messiah или их сочетание с ванильной усталостью и баланс-модами."
 darkMessiah: Dark Messiah
 morrowind: Morrowind
+vanilla: Ваниль (GMST)
+"off": "Выкл"
 enabled: Включить Brutal Morrowind
 enabledDescription: "Общий выключатель. Выбор отдельных компонентов сохраняется."
 allowThirdPerson: Разрешить вид от третьего лица
@@ -34,7 +38,17 @@ objectGrabEnabledDescription: "Поднимайте небольшие пред�
 movementEnabled: Ходьба, бег и спринт
 movementEnabledDescription: "Скорости Dark Messiah. Alt — ходьба; кнопка спринта задаётся выше."
 staminaEnabled: Выносливость Dark Messiah
-staminaEnabledDescription: "Взмахи расходуют силы в зависимости от веса оружия и заряда; длинные серии быстрых атак постепенно дорожают. При попадании в блок обычная цена удара заменяется повышенной ценой блока. Во время атак и удержания заряда силы не восстанавливаются. Атлетика снижает расход спринта и ускоряет восстановление. Защита снижает затраты на блокирование и штраф к восстановлению при удержании блока."
+staminaEnabledDescription: "Общий выключатель правил выносливости Dark Messiah ниже. При выключении возвращается стандартная усталость Morrowind."
+staminaRegen: Регенерация Dark Messiah
+staminaRegenDescription: "Процентное восстановление (~5,6%/с, усиливается Атлетикой) с короткой паузой после атак, подкатов и прыжков и замедлением в блоке. Выключите для ванильной или модовой регенерации."
+staminaCombat: Боевой расход выносливости
+staminaCombatDescription: "Взмахи тратят силы по весу оружия, заряду и сериям быстрых атак; блоки, пинки и подкаты используют шкалу Dark Messiah и истощение при нуле."
+staminaSprint: Расход на спринт
+staminaSprintDescription: "Спринт требует начальный запас сил и расходует выносливость во время бега (снижается Атлетикой)."
+staminaVanillaMovement: Ванильный расход бега, плавания и скрытности
+staminaVanillaMovementDescription: "Сохраняет стандартный расход усталости Morrowind при обычном беге, плавании и скрытности (спринт при этом использует свой расход, если включён)."
+staminaJump: Расход на прыжок
+staminaJumpDescription: "Dark Messiah: тратит долю от максимального запаса сил с учётом Акробатики и загрузки без падения в обморок. Ваниль (GMST): стандартные fFatigueJumpBase/Mult. Выкл: бесплатные прыжки."
 kickEnabled: Пинок
 kickEnabledDescription: "Пинок назначенной кнопкой."
 kickAlwaysRagdoll: Пинок всегда вызывает ragdoll

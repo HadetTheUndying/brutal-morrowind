@@ -1931,7 +1931,7 @@ namespace MWMechanics
                 mAttackContactPart = -1;
                 mAttackSuccess = mPtr.getClass().evaluateHit(mPtr, mAttackVictim, mAttackHitPos, &mAttackContactPart);
                 if (!mAttackSuccess && !(mPtr == getPlayer() && Settings::game().mBrutalEnabled
-                        && Settings::game().mBrutalStamina))
+                        && Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat))
                     mAttackStrength = 0.f;
             }
             playSwishSound();
@@ -1961,7 +1961,7 @@ namespace MWMechanics
         // Replacement stamina pays the performed charge, regardless of the
         // accuracy roll. The success flag still prevents damage on a miss.
         if (!mAttackSuccess && !(mPtr == getPlayer() && Settings::game().mBrutalEnabled
-                && Settings::game().mBrutalStamina))
+                && Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat))
             mAttackStrength = 0.f;
     }
 
@@ -4307,7 +4307,12 @@ namespace MWMechanics
                     }
                 }
 
-                if (!godmode && !(isPlayer && Settings::game().mBrutalStamina))
+                const auto& game = Settings::game();
+                const bool brutalSprintDrains = isPlayer && mBrutalSprinting && game.mBrutalEnabled
+                    && game.mBrutalStamina && game.mBrutalStaminaSprint && game.mKineticPlayerMovement;
+                const bool skipVanillaMovementFatigue = isPlayer && game.mBrutalEnabled && game.mBrutalStamina
+                    && (!game.mBrutalStaminaVanillaMovement || brutalSprintDrains);
+                if (!godmode && !skipVanillaMovementFatigue)
                 {
                     // reduce fatigue
                     float fatigueLoss = 0.f;
@@ -5552,7 +5557,8 @@ namespace MWMechanics
             || action == BrutalNpcAction::ShieldBash || action == BrutalNpcAction::MeleeKick
             || action == BrutalNpcAction::BlockAttack || action == BrutalNpcAction::AttackFast)
             fatigueCost = std::max(1.f, fatigue.getBase() * 0.10f);
-        if (Settings::game().mBrutalStamina && fatigue.getCurrent() < std::max(1.f, fatigueCost * 0.5f))
+        if (Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat
+            && fatigue.getCurrent() < std::max(1.f, fatigueCost * 0.5f))
             return false;
 
         if (minorRecovery || mHitState == CharState_Block)
@@ -5943,7 +5949,7 @@ namespace MWMechanics
             stats.mBrutalSlideDownhill = false;
             stats.mBrutalSlideImpactStop = false;
             float entryMultiplier = MWPhysics::PlayerKinetics::SlideEntrySpeedMultiplier;
-            if (Settings::game().mBrutalStamina && !world->getGodModeState())
+            if (Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat && !world->getGodModeState())
             {
                 const auto fatigue = stats.getFatigue();
                 const float required = fatigue.getBase() * (4.f / 9.f);
@@ -7055,7 +7061,8 @@ namespace MWMechanics
             && mUpperBodyState >= UpperBodyState::WeaponEquipped
             && (mUpperBodyState == UpperBodyState::WeaponEquipped || minorRecovery)
             && hasGuardPose && !MWBase::Environment::get().getWorld()->isSwimming(mPtr)
-            && (!Settings::game().mBrutalStamina || stats.getFatigue().getCurrent() > 0.f);
+            && (!(Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat)
+                || stats.getFatigue().getCurrent() > 0.f);
         if (able)
         {
             // A small reaction may yield to a deliberate defence; a kick, knockdown
@@ -7162,7 +7169,8 @@ namespace MWMechanics
         static const std::string parryBreak = "brutal_parrybreak";
         const bool able = (hasShield || parry) && !mAnimation->isPlaying(parryBreak) && !isBrutalComboActive()
             && brutalSimulationTime() >= stats.mBrutalGuardBrokenUntil
-            && (!Settings::game().mBrutalStamina || stats.getFatigue().getCurrent() > 0.f)
+            && (!(Settings::game().mBrutalStamina && Settings::game().mBrutalStaminaCombat)
+                || stats.getFatigue().getCurrent() > 0.f)
             && stats.mBrutalSlidePhase == 0 && !stats.mBrutalSlideAttack
             && !isDead() && !stats.isDead() && !stats.isParalyzed()
             && stats.getDrawState() == DrawState::Weapon && mWeaponType != ESM::Weapon::Spell && isReadyToBlock()

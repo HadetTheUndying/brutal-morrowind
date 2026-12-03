@@ -13,7 +13,9 @@ local native={
     ragdollEnabled='ragdoll',ragdollEnhancements='ragdollEnhancements',dynamicProps='dynamicProps',objectGrabEnabled='objectGrab',
     bloodDecals='bloodDecals',weaponBlood='weaponBlood',worldBlood='worldBlood',movementEnabled='kineticMovement',activeBlockEnabled='activeBlocking',
     parryEnabled='swordParry',attackCombosEnabled='comboAttacks',npcAiTweaks='npcCombatTweaks',
-    npcStagger='npcStagger',woundedNpcs='woundedNpcs',npcFlee='npcFlee',npcWeaponPickup='npcWeaponPickup',hitRecovery='hitRecovery',staminaEnabled='stamina',
+    npcStagger='npcStagger',woundedNpcs='woundedNpcs',npcFlee='npcFlee',npcWeaponPickup='npcWeaponPickup',hitRecovery='hitRecovery',
+    staminaEnabled='stamina',staminaRegen='staminaRegen',staminaCombat='staminaCombat',
+    staminaSprint='staminaSprint',staminaVanillaMovement='staminaVanillaMovement',
     wallBounceEnabled='wallBounce',clinchEnabled='clinch',dismemberment='dismemberment',
     slideEnabled='slide',combatSounds='combatSounds',heroVoice='heroVoice',fastAttacksEnabled='fastAttacks',
     swapSideAttacks='swapSideAttacks',
@@ -36,11 +38,16 @@ local function apply()
         types.Actor.setBrutalRagdollWeaponDrop(self,S.mode('ragdollWeaponDrop')/100)
     end
     types.Actor.setBrutalGroundFinisherHealth(self,S.mode('groundFinisherHealth'))
+    if types.Actor.setBrutalStaminaJump then
+        local jumpModes={off=0,darkMessiah=1,vanilla=2}
+        types.Actor.setBrutalStaminaJump(self,jumpModes[S.mode('staminaJump')] or 1)
+    end
     set(self,'adrenalineHud',S.mode('adrenalineEnabled') and S.mode('adrenalineHudEnabled'))
     if S.raw('enabled') then set(self,'enabled',true) end
     core.sendGlobalEvent('BrutalSettingsChanged',{player=self,values=S.snapshot()})
 end
 S.section():subscribe(async:callback(apply))
+if S.staminaSection() then S.staminaSection():subscribe(async:callback(apply)) end
 return {
     interfaceName='BrutalSettings',
     interface={version=2,get=S.get,raw=S.raw,apply=apply},

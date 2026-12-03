@@ -33,7 +33,7 @@ local function update()
     end
     if I.BrutalClinch and I.BrutalClinch.status().active then shift,alt=false,false end
     local fraction = fatigueFraction()
-    local staminaEnabled = settings.get('staminaEnabled')
+    local staminaEnabled = settings.get('staminaSprint')
     local overloaded = types.Actor.getEncumbrance(self) > types.Actor.getCapacity(self)
     local needed = C.sprintStaminaNeeded / C.staminaMax
     -- The reserve is needed only to start. An active sprint can use all remaining

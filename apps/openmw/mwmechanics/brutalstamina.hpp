@@ -9,6 +9,7 @@ namespace MWMechanics::BrutalStamina
     constexpr double SeriesWindow = 1.5;
     constexpr float ExhaustionReserve = .15f;
     constexpr float ExhaustedDamageMultiplier = .25f;
+    constexpr float JumpBaseFraction = .5f / 9.f;
 
     // Runtime only: an interrupted action or a saved game never owns an attack queue.
     struct State
@@ -17,6 +18,7 @@ namespace MWMechanics::BrutalStamina
         double mLastBlockedFastAt = -1e9;
         double mLastMeleeAt = -1e9;
         double mLastSwingAt = -1e9;
+        double mLastJumpAt = -1e9;
         int mBlockedFastSeries = 0;
         int mFastSeries = 0;
         float mSwingCost = 0.f; // Current stroke's ordinary fee, replaced by a guard fee on contact.
@@ -49,6 +51,13 @@ namespace MWMechanics::BrutalStamina
     inline float blockSkillMultiplier(float skill)
     {
         return 1.25f - .005f * std::clamp(skill, 0.f, 100.f);
+    }
+
+    inline float jumpFraction(float acrobatics, float normalizedEncumbrance)
+    {
+        const float acroMult = 1.25f - .005f * std::clamp(acrobatics, 0.f, 100.f);
+        const float encMult = 1.f + .5f * std::clamp(normalizedEncumbrance, 0.f, 1.f);
+        return JumpBaseFraction * acroMult * encMult;
     }
 
     inline float blockedFastFraction(State& state, double now)

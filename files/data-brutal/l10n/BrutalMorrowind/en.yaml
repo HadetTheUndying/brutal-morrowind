@@ -5,8 +5,12 @@ Blank: ''
 PageDescription: "Choose which components to use."
 PageDescriptionNoDarkMessiah: "Choose which components to use.\n\nDark Messiah data is not imported: Morrowind animations are used and the components that need Dark Messiah animations, sounds or textures are off. Import it on the Dark Messiah page of the launcher."
 GroupName: Options
+StaminaGroupName: Dark Messiah Stamina
+StaminaGroupDescription: "Configure individual Dark Messiah stamina rules or mix them with vanilla fatigue and balance mods."
 darkMessiah: Dark Messiah
 morrowind: Morrowind
+vanilla: Vanilla GMST
+"off": "Off"
 enabled: Enable Brutal Morrowind
 enabledDescription: "Master switch. Individual component choices are preserved."
 allowThirdPerson: Allow third person view
@@ -34,7 +38,17 @@ objectGrabEnabledDescription: "Pick up small world items, carry them, drop them,
 movementEnabled: Walking, running and sprinting
 movementEnabledDescription: "Dark Messiah speeds. Alt walks; sprint uses the assigned button."
 staminaEnabled: Dark Messiah stamina
-staminaEnabledDescription: "Melee swings spend fatigue based on weapon weight and charge; long quick-attack series gradually cost more. A guard contact replaces the ordinary swing cost with a larger block cost. Fatigue does not recover during attacks or held charges. Athletics improves sprint costs and recovery. Block reduces guard impact costs and the recovery penalty while holding a guard."
+staminaEnabledDescription: "Master switch for Dark Messiah stamina rules below. Turn off to restore pure Morrowind fatigue."
+staminaRegen: Dark Messiah regeneration
+staminaRegenDescription: "Percentage-based recovery (~5.6%/s, scaled by Athletics) with a brief pause after attacks, slides and jumps and slower recovery while blocking. Turn off for vanilla/mod fatigue regeneration."
+staminaCombat: Combat stamina costs
+staminaCombatDescription: "Melee swings spend fatigue by weapon weight, charge and fast-attack chains; guard contacts, kicks and slides spend Dark Messiah stamina with exhaustion at zero."
+staminaSprint: Sprint stamina cost
+staminaSprintDescription: "Sprinting requires a starting stamina reserve and drains fatigue over time (improved by Athletics)."
+staminaVanillaMovement: Vanilla run, swim and sneak drain
+staminaVanillaMovementDescription: "Keep Morrowind's fatigue drain while running, swimming and sneaking (sprinting still uses its own cost when enabled)."
+staminaJump: Jump stamina cost
+staminaJumpDescription: "Dark Messiah: spends a percentage of max fatigue scaled by Acrobatics and encumbrance without knocking you out. Vanilla GMST: uses Morrowind's fFatigueJumpBase/Mult. Off: free jumps."
 kickEnabled: Kick
 kickEnabledDescription: "Kick using the assigned button."
 kickAlwaysRagdoll: Kick always triggers ragdoll

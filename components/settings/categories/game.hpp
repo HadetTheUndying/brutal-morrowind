@@ -43,6 +43,13 @@ namespace Settings
         SettingValue<bool> mBrutalMeleeGeometry{ mIndex, "Game", "brutal melee geometry" };
         SettingValue<bool> mBrutalWallBounce{ mIndex, "Game", "brutal wall bounce" };
         SettingValue<bool> mBrutalStamina{ mIndex, "Game", "brutal stamina" };
+        SettingValue<bool> mBrutalStaminaRegen{ mIndex, "Game", "brutal stamina regen" };
+        SettingValue<bool> mBrutalStaminaCombat{ mIndex, "Game", "brutal stamina combat" };
+        SettingValue<bool> mBrutalStaminaSprint{ mIndex, "Game", "brutal stamina sprint" };
+        SettingValue<bool> mBrutalStaminaVanillaMovement{ mIndex, "Game", "brutal stamina vanilla movement" };
+        // 0 = off, 1 = Dark Messiah formula, 2 = vanilla GMST.
+        SettingValue<int> mBrutalStaminaJump{ mIndex, "Game", "brutal stamina jump",
+            makeEnumSanitizerInt({ 0, 1, 2 }) };
         SettingValue<bool> mBrutalSlide{ mIndex, "Game", "brutal slide" };
         SettingValue<bool> mBrutalControlsEnabled{ mIndex, "Game", "brutal controls enabled" };
         SettingValue<bool> mBrutalFastAttacks{ mIndex, "Game", "brutal fast attacks" };
