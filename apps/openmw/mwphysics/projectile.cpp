@@ -168,11 +168,14 @@ namespace MWPhysics
     {
         std::scoped_lock lock(mMutex);
         mValidTargets.clear();
+        mValidTargetRefs.clear();
         for (const auto& ptr : targets)
         {
             const auto* physicActor = mPhysics->getActor(ptr);
             if (physicActor)
                 mValidTargets.push_back(physicActor->getCollisionObject());
+            if (!ptr.isEmpty())
+                mValidTargetRefs.push_back(ptr.getCellRef().getRefNum());
         }
     }
 
@@ -188,6 +191,20 @@ namespace MWPhysics
 
         return std::any_of(mValidTargets.begin(), mValidTargets.end(),
             [target](const btCollisionObject* actor) { return target == actor; });
+    }
+
+    bool Projectile::isValidTargetPtr(const MWWorld::Ptr& target) const
+    {
+        std::scoped_lock lock(mMutex);
+        if (target.isEmpty() || target == mCaster)
+            return false;
+
+        if (mValidTargetRefs.empty())
+            return true;
+
+        const ESM::RefNum refNum = target.getCellRef().getRefNum();
+        return std::any_of(
+            mValidTargetRefs.begin(), mValidTargetRefs.end(), [refNum](ESM::RefNum ref) { return ref == refNum; });
     }
 
 }

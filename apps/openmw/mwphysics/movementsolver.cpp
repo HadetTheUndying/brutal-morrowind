@@ -9,6 +9,7 @@
 #include <components/misc/convert.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwmechanics/combat.hpp"
 
 #include "../mwworld/esmstore.hpp"
 
@@ -663,7 +664,9 @@ namespace MWPhysics
 
         ProjectileConvexCallback resultCallback(
             projectile.mCaster, projectile.mCollisionObject, btFrom, btTo, *projectile.mProjectile);
-        resultCallback.m_collisionFilterMask = CollisionType_AnyPhysical;
+        const bool hitRagdolls = !projectile.mProjectile->isMagic() && MWMechanics::physicalProjectiles();
+        resultCallback.m_collisionFilterMask
+            = CollisionType_AnyPhysical | (hitRagdolls ? CollisionType_Dynamic : 0);
         resultCallback.m_collisionFilterGroup = CollisionType_Projectile;
 
         const btQuaternion btrot = btQuaternion::getIdentity();

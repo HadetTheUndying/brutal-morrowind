@@ -4055,8 +4055,9 @@ namespace MWWorld
             actor.getClass().getCreatureStats(actor).getAiSequence().getCombatTargets(targetActors);
 
         // Check for impact, if yes, handle hit
+        const int launchMask = 0xff | (MWMechanics::physicalProjectiles() ? MWPhysics::CollisionType_Dynamic : 0);
         MWPhysics::RayCastingResult result = mPhysics->castRay(
-            sourcePos, worldPos, { actor }, targetActors, 0xff, MWPhysics::CollisionType_Projectile);
+            sourcePos, worldPos, { actor }, targetActors, launchMask, MWPhysics::CollisionType_Projectile);
         const bool shieldHit = mProjectileManager->checkLaunchShield(actor, sourcePos, worldPos, targetActors, result);
 
         if (result.mHit)

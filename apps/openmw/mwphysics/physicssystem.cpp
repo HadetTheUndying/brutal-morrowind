@@ -307,7 +307,14 @@ namespace MWPhysics
             {
                 const Actor* actor = getActor(target);
                 if (actor)
+                {
                     targetCollisionObjects.push_back(actor->getCollisionObject());
+                    if (const auto ragdoll = mRagdolls.find(target.mRef); ragdoll != mRagdolls.end())
+                    {
+                        const auto& bodies = ragdoll->second->getCollisionBodies();
+                        targetCollisionObjects.insert(targetCollisionObjects.end(), bodies.begin(), bodies.end());
+                    }
+                }
             }
         }
 
@@ -1701,6 +1708,66 @@ namespace MWPhysics
             }
         }
         return true;
+    }
+
+    bool PhysicsSystem::applyProjectileRagdollHit(const MWWorld::Ptr& target, const osg::Vec3f& hitPosition,
+        const osg::Vec3f& velocity, const MWWorld::Ptr& projectile)
+    {
+        if (!Settings::game().mBrutalRagdoll || target.isEmpty() || !hitPosition.valid() || !velocity.valid())
+            return false;
+        const auto ragIt = mRagdolls.find(target.mRef);
+        if (ragIt == mRagdolls.end() || !ragIt->second || mPushRagdolls.contains(target.mRef))
+            return false;
+        const auto& stats = target.getClass().getCreatureStats(target);
+        if (!stats.isDead() || stats.mBrutalGroundFinisherVictim)
+            return false;
+
+        osg::Vec3f dir = velocity;
+        const float speed = dir.normalize();
+        if (speed < 1.f)
+            return false;
+
+        const auto& bodies = ragIt->second->getCollisionBodies();
+        if (bodies.empty())
+            return false;
+
+        std::size_t bestPart = 0;
+        float bestDist2 = std::numeric_limits<float>::max();
+        for (std::size_t i = 0; i < bodies.size(); ++i)
+        {
+            const btCollisionObject* obj = bodies[i];
+            if (!obj)
+                continue;
+            const osg::Vec3f origin = Misc::Convert::toOsg(obj->getWorldTransform().getOrigin());
+            const float d2 = (origin - hitPosition).length2();
+            if (d2 < bestDist2)
+            {
+                bestDist2 = d2;
+                bestPart = i;
+            }
+        }
+        if (target == mHeldObject && mHeldFragment != 0
+            && ragIt->second->detachedFragment(bodies[bestPart]) == mHeldFragment)
+            return false;
+
+        float weight = 0.2f;
+        if (!projectile.isEmpty())
+            weight = std::clamp(projectile.getClass().getWeight(projectile), 0.1f, 5.f);
+        const float massScale = std::clamp(0.85f + std::sqrt(weight) * 0.25f, 0.90f, 1.35f);
+        const float speedScale = std::clamp(speed / 2400.f, 0.35f, 1.40f);
+        const float localSpeed = std::clamp(85.f * massScale * speedScale, 35.f, 135.f);
+        const float carrySpeed = std::clamp(18.f * massScale * speedScale, 8.f, 32.f);
+
+        osg::Vec3f pushDir = dir;
+        if (pushDir.z() < -0.5f)
+        {
+            pushDir.z() *= 0.35f;
+            if (pushDir.normalize() < 1e-3f)
+                pushDir = dir;
+        }
+        const osg::Vec3f localDeltaV = pushDir * localSpeed + osg::Vec3f(0.f, 0.f, 14.f);
+        const osg::Vec3f carryDeltaV = pushDir * carrySpeed + osg::Vec3f(0.f, 0.f, 6.f);
+        return ragIt->second->applyCorpseImpulse(bestPart, hitPosition, localDeltaV, carryDeltaV, true);
     }
 
     void PhysicsSystem::sampleNpcRagdollAnimation(float duration)

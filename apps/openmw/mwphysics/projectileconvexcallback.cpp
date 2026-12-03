@@ -28,6 +28,14 @@ namespace MWPhysics
                 || !otherProjectile->getCasterCollisionObject()
                 || !mProjectile.isValidTarget(otherProjectile->getCasterCollisionObject()))))
             return 1.f;
+        if (group == CollisionType_Dynamic)
+        {
+            if (mProjectile.isMagic() || !MWMechanics::physicalProjectiles())
+                return 1.f;
+            const auto* holder = static_cast<const PtrHolder*>(hitObject->getUserPointer());
+            if (!holder || !mProjectile.isValidTargetPtr(holder->getPtr()))
+                return 1.f;
+        }
         if ((group & (CollisionType_World | CollisionType_Dynamic)) && !mProjectile.isMagic()
             && MWMechanics::physicalProjectiles())
         {

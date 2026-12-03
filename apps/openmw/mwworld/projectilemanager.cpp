@@ -20,6 +20,7 @@
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/esm3/loadnpc.hpp>
 #include <components/esm3/loadrace.hpp>
 #include <components/esm3/projectilestate.hpp>
 
@@ -763,13 +764,18 @@ namespace MWWorld
                 }
             }
         }
-        if (finisherHit && target.getClass().isNpc() && (!contact || contact->mPart != ESM::PRT_Head))
-            finisherHit = false;
-        // A guided shot keeps its launch receipt even if it reaches a different body part.
-        const std::uint64_t attackId = finisherId != 0 ? finisherId
-            : actorHit && caster != target && caster == MWMechanics::getPlayer() ? MWMechanics::nextCombatAttackId() : 0;
-        const MWMechanics::ProjectileOutcome outcome = MWMechanics::projectileHit(caster, target, bow, projectile,
-            hitPosition, attackStrength, flightPath, attackId, finisherHit, contact ? &*contact : nullptr, shieldHit);
+        const bool deadActorHit = actorHit && target.getClass().getCreatureStats(target).isDead();
+        MWMechanics::ProjectileOutcome outcome = MWMechanics::ProjectileOutcome::Body;
+        if (!deadActorHit)
+        {
+            if (finisherHit && target.getClass().isNpc() && (!contact || contact->mPart != ESM::PRT_Head))
+                finisherHit = false;
+            // A guided shot keeps its launch receipt even if it reaches a different body part.
+            const std::uint64_t attackId = finisherId != 0 ? finisherId
+                : actorHit && caster != target && caster == MWMechanics::getPlayer() ? MWMechanics::nextCombatAttackId() : 0;
+            outcome = MWMechanics::projectileHit(caster, target, bow, projectile, hitPosition, attackStrength,
+                flightPath, attackId, finisherHit, contact ? &*contact : nullptr, shieldHit);
+        }
         if (!physical)
             return;
 
@@ -846,6 +852,17 @@ namespace MWWorld
                             if (!item.empty())
                                 target.getClass().getContainerStore(target).add(item, 1);
                             playMissileSound(contact->mPosition, "Brutal Arrow Flesh");
+                            if (deadActorHit)
+                            {
+                                mPhysics->applyProjectileRagdollHit(target, contact->mPosition, velocity, projectile);
+                                if (Settings::game().mBrutalEnabled && Settings::game().mNpcBloodDecals
+                                    && target.getClass().isNpc() && target.get<ESM::NPC>()->mBase->mBloodType == 0)
+                                {
+                                    if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(animation))
+                                        npc->addBloodDecal(contact->mPosition, contact->mNormal, "projectile", false,
+                                            contact->mPart);
+                                }
+                            }
                             report("body", "flesh", {}, contact->mPosition);
                             return;
                         }

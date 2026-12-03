@@ -1573,6 +1573,13 @@ namespace MWMechanics
         return std::lerp(.45f, 1.f, draw * draw);
     }
 
+    static float thrownDrawPower(float draw)
+    {
+        // Under real gravity (0.85g vs vanilla 0.1g), a quick throw still needs enough speed to
+        // cross a room, while winding up flattens the arc and extends effective range.
+        return std::lerp(.65f, 1.f, draw);
+    }
+
     float getProjectileLaunchSpeed(bool thrown, float attackStrength, bool playerBow)
     {
         const auto& gmst = MWBase::Environment::get().getESMStore()->get<ESM::GameSetting>();
@@ -1580,9 +1587,12 @@ namespace MWMechanics
             = gmst.find(thrown ? "fThrownWeaponMinSpeed" : "fProjectileMinSpeed")->mValue.getFloat();
         const float maximum
             = gmst.find(thrown ? "fThrownWeaponMaxSpeed" : "fProjectileMaxSpeed")->mValue.getFloat();
+        const float strength = std::clamp(attackStrength, 0.f, 1.f);
         const bool physical = physicalProjectiles();
-        float speed = playerBow && physical ? maximum * bowDrawPower(attackStrength)
-                                           : std::lerp(minimum, maximum, attackStrength);
+        if (thrown && physical)
+            return maximum * thrownDrawPower(strength) * Settings::game().mBrutalThrownSpeed;
+        float speed = playerBow && physical ? maximum * bowDrawPower(strength)
+                                            : std::lerp(minimum, maximum, strength);
         if (!thrown && physical)
             speed *= Settings::game().mBrutalProjectileSpeed;
         return speed;

@@ -1239,7 +1239,7 @@ namespace MWPhysics
             | CollisionType_HeightMap | CollisionType_Projectile;
         constexpr int sGrabNormalMask = sGrabHeldMask | CollisionType_Actor;
         constexpr int sRagdollMask = CollisionType_World | CollisionType_Door | CollisionType_HeightMap
-            | CollisionType_Dynamic;
+            | CollisionType_Dynamic | CollisionType_Projectile;
 
         void setGrabCollisionFilter(btDiscreteDynamicsWorld* world, btRigidBody* body, int group, int mask)
         {

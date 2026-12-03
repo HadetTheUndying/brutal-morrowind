@@ -19,7 +19,10 @@ namespace MWPhysics
             return 1.f;
 
         const int group = hitObject->getBroadphaseHandle()->m_collisionFilterGroup;
-        if (group == CollisionType_Actor && !mTargets.empty())
+        if (group == CollisionType_Dynamic && m_collisionFilterGroup == CollisionType_Projectile
+            && !MWMechanics::physicalProjectiles())
+            return 1.f;
+        if ((group == CollisionType_Actor || group == CollisionType_Dynamic) && !mTargets.empty())
         {
             if ((std::find(mTargets.begin(), mTargets.end(), hitObject) == mTargets.end()))
                 return 1.f;

@@ -105,6 +105,8 @@ namespace Settings
             makeClampSanitizerFloat(0, 2) };
         SettingValue<float> mBrutalProjectileSpeed{ mIndex, "Game", "brutal projectile speed",
             makeClampSanitizerFloat(0.5f, 3) };
+        SettingValue<float> mBrutalThrownSpeed{ mIndex, "Game", "brutal thrown speed",
+            makeClampSanitizerFloat(0.5f, 4) };
         SettingValue<bool> mFirstPersonRigidViewmodel{ mIndex, "Game", "first person rigid viewmodel" };
         SettingValue<int> mDifficulty{ mIndex, "Game", "difficulty", makeClampSanitizerInt(-500, 500) };
         // We have to cap it since using high values (larger than 7168) will make some quests harder or impossible to

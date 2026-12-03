@@ -83,6 +83,7 @@ namespace MWPhysics
 
         void setValidTargets(const std::vector<MWWorld::Ptr>& targets);
         bool isValidTarget(const btCollisionObject* target) const;
+        bool isValidTargetPtr(const MWWorld::Ptr& target) const;
 
         btVector3 getHitPosition() const { return mHitPosition; }
         btVector3 getHitNormal() const { return mHitNormal; }
@@ -101,6 +102,7 @@ namespace MWPhysics
         btVector3 mHitNormal;
 
         std::vector<const btCollisionObject*> mValidTargets;
+        std::vector<ESM::RefNum> mValidTargetRefs;
 
         mutable std::mutex mMutex;
 
