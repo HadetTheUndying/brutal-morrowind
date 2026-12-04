@@ -126,6 +126,7 @@ namespace MWPhysics
             const std::optional<btVector3>& safeAnchor = std::nullopt);
         void removeRagdollBodies(const std::vector<btRigidBody*>& bodies,
             const std::vector<btTypedConstraint*>& constraints, btActionInterface* action);
+        void sleepRagdollBodies(const std::vector<btRigidBody*>& bodies);
         struct RagdollDetachSnapshot
         {
             btTransform before, after;

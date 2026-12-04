@@ -1253,22 +1253,37 @@ namespace MWRender
             osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous) override
         {
             osg::State* state = renderInfo.getState();
+            osg::Camera* camera = renderInfo.getCurrentCamera();
+            PostProcessor* postProcessor
+                = camera ? dynamic_cast<PostProcessor*>(camera->getUserData()) : nullptr;
 
-            PostProcessor* postProcessor = static_cast<PostProcessor*>(renderInfo.getCurrentCamera()->getUserData());
+            unsigned int frameId = state->getFrameStamp()->getFrameNumber() % 2;
+            if (!postProcessor)
+            {
+                bin->drawImplementation(renderInfo, previous);
+                return;
+            }
+
+            auto primaryFBO = postProcessor->getPrimaryFbo(frameId);
+            auto firstPersonFBO = postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId);
+            auto opaqueDepthFBO = postProcessor->getFbo(PostProcessor::FBO_OpaqueDepth, frameId);
+            if (!primaryFBO || !firstPersonFBO || !opaqueDepthFBO
+                || bin->getStage()->getFrameBufferObject() != primaryFBO)
+            {
+                bin->drawImplementation(renderInfo, previous);
+                return;
+            }
 
             state->applyAttribute(mDepth);
 
-            unsigned int frameId = state->getFrameStamp()->getFrameNumber() % 2;
-
-            postProcessor->getFbo(PostProcessor::FBO_FirstPerson, frameId)->apply(*state);
+            firstPersonFBO->apply(*state);
             glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
             // color accumulation pass
             bin->drawImplementation(renderInfo, previous);
 
-            auto primaryFBO = postProcessor->getPrimaryFbo(frameId);
             primaryFBO->apply(*state);
 
-            postProcessor->getFbo(PostProcessor::FBO_OpaqueDepth, frameId)->apply(*state);
+            opaqueDepthFBO->apply(*state);
 
             // depth accumulation pass
             osg::ref_ptr<osg::StateSet> restore = bin->getStateSet();
@@ -2363,7 +2378,9 @@ namespace MWRender
         bool reset = false;
         const auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         MWBase::World* world = MWBase::Environment::get().getWorld();
-        const bool sneaking = MWMechanics::brutalDmFirstPerson() && stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
+        const bool kicking = isPlaying("brutal_kick") || isPlaying("brutal_kick1h") || isPlaying("brutal_kick1h_low");
+        const bool sneaking = !kicking && MWMechanics::brutalDmFirstPerson()
+            && stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
             && !world->isSwimming(mPtr) && !world->isFlying(mPtr);
         const bool sprinting = MWMechanics::brutalDmFirstPerson()
             && stats.mBrutalGait == MWPhysics::PlayerKinetics::Gait_Sprint;

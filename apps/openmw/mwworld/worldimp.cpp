@@ -1436,27 +1436,39 @@ namespace MWWorld
         return true;
     }
 
-    bool World::startNpcRagdoll(
-        const Ptr& ptr, const osg::Vec3f& kick, const std::optional<osg::Vec3f>& contact)
+    bool World::startNpcRagdoll(const Ptr& ptr, const osg::Vec3f& kick,
+        const std::optional<osg::Vec3f>& contact, const std::string& savedPose, bool fromSave)
     {
         // A lethal kick can finish an already fallen, living actor. Keep that
         // body's pose/momentum and deliver this contact once instead of rebuilding it.
-        if (contact && Settings::game().mBrutalRagdoll && ptr != getPlayerPtr() && ptr.isInCell()
+        if (!fromSave && contact && Settings::game().mBrutalRagdoll && ptr != getPlayerPtr() && ptr.isInCell()
             && ptr.getRefData().isEnabled() && ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).isDead()
             && mPhysics->applyNpcRagdollKick(ptr, kick, *contact))
             return true;
         if (!canStartNpcRagdoll(ptr))
             return false;
         auto* animation = getAnimation(ptr);
+        std::vector<std::string> boneNames;
         std::map<std::string, osg::Matrixf, std::less<>> bones;
         if (const auto* rig = MWPhysics::findCreatureRig(ptr))
+        {
+            boneNames.reserve(rig->mParts.size());
             for (const auto& part : rig->mParts)
+            {
+                boneNames.push_back(part.mBone);
                 bones.emplace(part.mBone, *animation->getBoneWorldMatrix(part.mBone));
+            }
+        }
         else
-            for (const auto& name : MWPhysics::Ragdoll::getRequiredBones())
+        {
+            boneNames = MWPhysics::Ragdoll::getRequiredBones();
+            for (const auto& name : boneNames)
                 bones.emplace(name, *animation->getBoneWorldMatrix(name));
+        }
+        const bool poseRestored = fromSave && !savedPose.empty()
+            && MWPhysics::Ragdoll::decodeBonePose(ptr, boneNames, savedPose, bones);
         animation->beginRagdollPose();
-        try { mPhysics->createNpcRagdoll(ptr, bones, kick, contact); }
+        try { mPhysics->createNpcRagdoll(ptr, bones, kick, contact, fromSave, poseRestored); }
         catch (...) { animation->endRagdollPose(); throw; }
         return true;
     }
@@ -1471,13 +1483,14 @@ namespace MWWorld
         auto* animation = dynamic_cast<MWRender::NpcAnimation*>(getAnimation(ptr));
         if (!animation)
             return false;
+        const bool fromSave = cutDirection.length2() <= 1e-6f;
         // Prepare and publish per-instance geometry within the same update action.
         // The next cull sees either a complete intact NPC or both closed cut surfaces.
         if (!animation->setHeadSevered(true))
         {
             // Unsupported cut geometry must not postpone the normal death handoff.
             if (mPhysics->getNpcRagdollState(ptr).empty())
-                startNpcRagdoll(ptr, kick);
+                startNpcRagdoll(ptr, kick, std::nullopt, {}, fromSave);
             return false;
         }
         osg::Vec3f cutVelocity;
@@ -1486,7 +1499,8 @@ namespace MWWorld
             const auto existing = mPhysics->getNpcRagdollDynamics(ptr);
             if (existing.size() > 11 && existing[11].x() != 0.f)
                 return true; // No second launch, spin, or random draw on scene retries.
-            if (mPhysics->getNpcRagdollState(ptr).empty() && !startNpcRagdoll(ptr, kick))
+            if (mPhysics->getNpcRagdollState(ptr).empty()
+                && !startNpcRagdoll(ptr, kick, std::nullopt, {}, fromSave))
             {
                 animation->setHeadSevered(false);
                 return false;
@@ -1558,7 +1572,8 @@ namespace MWWorld
         if (!animation) return false;
         if (!animation->setTorsoSevered(true))
         {
-            if (mPhysics->getNpcRagdollState(ptr).empty()) startNpcRagdoll(ptr, initialKick);
+            if (mPhysics->getNpcRagdollState(ptr).empty())
+                startNpcRagdoll(ptr, initialKick, std::nullopt, {}, !freshCut);
             return false;
         }
         osg::Vec3f velocity;
@@ -1568,7 +1583,8 @@ namespace MWWorld
             surfaces = animation->getBisectionSurfacesForAudit();
             const auto existing = mPhysics->getNpcRagdollEnhancementState(ptr);
             if (!existing.empty() && existing.at("torsoDetached") != 0) return true;
-            if (mPhysics->getNpcRagdollState(ptr).empty() && !startNpcRagdoll(ptr, initialKick))
+            if (mPhysics->getNpcRagdollState(ptr).empty()
+                && !startNpcRagdoll(ptr, initialKick, std::nullopt, {}, !freshCut))
             { animation->setTorsoSevered(false); return false; }
             osg::Vec3f separation;
             if (freshCut)
@@ -1604,6 +1620,33 @@ namespace MWWorld
     std::string World::getNpcLimbSeveringPoseData(const Ptr& ptr) const
     { return mPhysics->getNpcLimbSeveringPoseData(ptr); }
 
+    std::string World::getNpcRagdollPoseData(const Ptr& ptr) const
+    {
+        if (!mPhysics || mPhysics->getNpcRagdollState(ptr).empty())
+            return {};
+        const auto* animation = getAnimation(ptr);
+        if (!animation || !animation->isRagdollPose())
+            return {};
+        std::vector<std::string> boneNames;
+        if (const auto* rig = MWPhysics::findCreatureRig(ptr))
+        {
+            boneNames.reserve(rig->mParts.size());
+            for (const auto& part : rig->mParts)
+                boneNames.push_back(part.mBone);
+        }
+        else
+            boneNames = MWPhysics::Ragdoll::getRequiredBones();
+        MWPhysics::Ragdoll::BoneMatrices bones;
+        for (const auto& name : boneNames)
+        {
+            const auto bone = animation->getBoneWorldMatrix(name);
+            if (!bone)
+                return {};
+            bones.emplace(name, *bone);
+        }
+        return MWPhysics::Ragdoll::encodeBonePose(ptr, boneNames, bones);
+    }
+
     unsigned World::getNpcSeveredLimbsMask(const Ptr& ptr) const
     { return mPhysics->getNpcSeveredLimbsMask(ptr); }
 
@@ -1624,13 +1667,15 @@ namespace MWWorld
         const osg::Vec3f initialKick = savedPose.empty() ? kick : osg::Vec3f();
         if (!animation->setLimbsSevered(mask))
         {
-            if (mPhysics->getNpcRagdollState(ptr).empty()) startNpcRagdoll(ptr, initialKick);
+            if (mPhysics->getNpcRagdollState(ptr).empty())
+                startNpcRagdoll(ptr, initialKick, std::nullopt, {}, !fresh);
             return false;
         }
         osg::Vec3f velocity;
         try
         {
-            if (mPhysics->getNpcRagdollState(ptr).empty() && !startNpcRagdoll(ptr, initialKick))
+            if (mPhysics->getNpcRagdollState(ptr).empty()
+                && !startNpcRagdoll(ptr, initialKick, std::nullopt, {}, !fresh))
             { animation->setLimbsSevered(previousMask); return false; }
             if (fresh)
             {

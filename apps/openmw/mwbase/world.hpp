@@ -308,7 +308,8 @@ namespace MWBase
 
         virtual bool canStartNpcRagdoll(const MWWorld::Ptr& ptr) = 0;
         virtual bool startNpcRagdoll(const MWWorld::Ptr& ptr, const osg::Vec3f& kick,
-            const std::optional<osg::Vec3f>& contact = std::nullopt) = 0;
+            const std::optional<osg::Vec3f>& contact = std::nullopt, const std::string& savedPose = {},
+            bool fromSave = false) = 0;
         virtual bool startNpcDecapitation(const MWWorld::Ptr& ptr, const osg::Vec3f& kick,
             const osg::Vec3f& cutDirection) = 0;
         virtual bool startNpcBisection(const MWWorld::Ptr& ptr, const osg::Vec3f& kick,
@@ -317,6 +318,7 @@ namespace MWBase
         virtual bool startNpcLimbSevering(const MWWorld::Ptr& ptr, unsigned mask, const osg::Vec3f& kick,
             const osg::Vec3f& cutDirection, const std::string& savedPose = {}) = 0;
         virtual std::string getNpcLimbSeveringPoseData(const MWWorld::Ptr& ptr) const = 0;
+        virtual std::string getNpcRagdollPoseData(const MWWorld::Ptr& ptr) const = 0;
         virtual unsigned getNpcSeveredLimbsMask(const MWWorld::Ptr& ptr) const = 0;
         // knockDown: a living ragdoll fall on open ground (Dark Messiah's chancetofall).
         // slideTrip: the sliding boot enters at the shins; other knockdowns use the chest.

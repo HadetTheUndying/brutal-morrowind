@@ -413,7 +413,8 @@ namespace MWWorld
 
         bool canStartNpcRagdoll(const Ptr& ptr) override;
         bool startNpcRagdoll(const Ptr& ptr, const osg::Vec3f& kick,
-            const std::optional<osg::Vec3f>& contact = std::nullopt) override;
+            const std::optional<osg::Vec3f>& contact = std::nullopt, const std::string& savedPose = {},
+            bool fromSave = false) override;
         bool startNpcDecapitation(const Ptr& ptr, const osg::Vec3f& kick, const osg::Vec3f& cutDirection) override;
         bool startNpcBisection(const Ptr& ptr, const osg::Vec3f& kick, const osg::Vec3f& cutDirection,
             const std::string& savedPose = {}) override;
@@ -421,6 +422,7 @@ namespace MWWorld
         bool startNpcLimbSevering(const Ptr& ptr, unsigned mask, const osg::Vec3f& kick,
             const osg::Vec3f& cutDirection, const std::string& savedPose = {}) override;
         std::string getNpcLimbSeveringPoseData(const Ptr& ptr) const override;
+        std::string getNpcRagdollPoseData(const Ptr& ptr) const override;
         unsigned getNpcSeveredLimbsMask(const Ptr& ptr) const override;
         bool applyNpcKick(const MWWorld::Ptr& ptr, const osg::Vec3f& kick, const MWWorld::Ptr& attacker,
             bool knockDown = false, bool slideTrip = false) override;

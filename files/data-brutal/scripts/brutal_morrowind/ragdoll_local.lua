@@ -11,6 +11,24 @@ local C = require('scripts.brutal_morrowind.config')
 local wasAlive, lastDirection, hitAge, hitStrength = nil, nil, 10, 0
 local poweredHit = false
 local authoredVelocity
+local ragdollPose, restoreRagdoll, restoreDelay, poseWait = '', false, 0, 0
+local function capturePose()
+    if types.Player.objectIsInstance(self) or not types.Actor.isDead(self) then return end
+    if type(types.Actor.getRagdollPoseData) ~= 'function' then return end
+    local pose = types.Actor.getRagdollPoseData(self)
+    if type(pose) == 'string' and #pose > 0 and #pose <= 2048 then
+        ragdollPose = pose
+    end
+end
+local function scheduleRestore()
+    if types.Player.objectIsInstance(self) or not types.Actor.isDead(self) then
+        restoreRagdoll, restoreDelay = false, 0
+        return
+    end
+    restoreRagdoll = true
+    -- Give dismemberment restores and initial death-pose evaluation a brief window first.
+    restoreDelay = ragdollPose ~= '' and 0.02 or 0.08
+end
 local W = types.Weapon.TYPE
 local HEAVY_TWO_HAND = {
     [W.LongBladeTwoHand] = true,
@@ -134,20 +152,57 @@ return {eventHandlers = {
         for _, player in ipairs(nearby.players) do player:sendEvent('BrutalRagdollKickLanded', data) end
     end,
 }, engineHandlers = {
-    onInit = function() wasAlive = not types.Actor.isDead(self) end,
-    onLoad = function()
-        -- Existing corpses retain the engine's normal loaded death pose.
+    onInit = function()
+        wasAlive = not types.Actor.isDead(self)
+        scheduleRestore()
+    end,
+    onSave = function()
+        capturePose()
+        return { ragdollPose = ragdollPose }
+    end,
+    onLoad = function(data)
         wasAlive, lastDirection, hitAge = not types.Actor.isDead(self), nil, 10
         poweredHit = false
         authoredVelocity = nil
+        ragdollPose = data and type(data.ragdollPose) == 'string' and #data.ragdollPose <= 2048
+            and data.ragdollPose or ''
+        poseWait = 0
+        scheduleRestore()
+    end,
+    onActive = function()
+        if types.Actor.isDead(self) then
+            scheduleRestore()
+        end
     end,
     onUpdate = function(dt)
-        hitAge=hitAge+dt
-        local alive=not types.Actor.isDead(self)
-        if settings.get('ragdollEnabled') and wasAlive and not alive then
-            local velocity = deathVelocity()
-            core.sendGlobalEvent('BrutalRagdollDeath',{actor=self,velocity=velocity})
+        hitAge = hitAge + dt
+        local alive = not types.Actor.isDead(self)
+        if alive then
+            ragdollPose = ''
+            restoreRagdoll, restoreDelay, poseWait = false, 0, 0
+        else
+            if settings.get('ragdollEnabled') and wasAlive then
+                local velocity = deathVelocity()
+                restoreRagdoll = false
+                core.sendGlobalEvent('BrutalRagdollDeath', { actor = self, velocity = velocity })
+            elseif settings.get('ragdollEnabled') and restoreRagdoll then
+                restoreDelay = math.max(0, restoreDelay - dt)
+                if restoreDelay == 0 then
+                    restoreRagdoll = false
+                    core.sendGlobalEvent('BrutalRagdollDeath', {
+                        actor = self,
+                        velocity = util.vector3(0, 0, 0),
+                        savedPose = ragdollPose,
+                        fromSave = true,
+                    })
+                end
+            end
+            poseWait = math.max(0, poseWait - dt)
+            if poseWait == 0 then
+                capturePose()
+                poseWait = 0.25
+            end
         end
-        wasAlive=alive
+        wasAlive = alive
     end,
 }}

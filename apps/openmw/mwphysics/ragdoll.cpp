@@ -131,6 +131,93 @@ namespace MWPhysics
             return world;
         }
 
+        std::string encodeBonePoseImpl(
+            const std::vector<std::string>& boneNames, const Ragdoll::BoneMatrices& bones, const btTransform& actorFrame)
+        {
+            if (boneNames.empty() || boneNames.size() > 64 || !LimbSevering::finiteRigid(actorFrame))
+                return {};
+            std::string bytes("RGB1");
+            bytes.reserve(8 + boneNames.size() * 7 * sizeof(float));
+            LimbSevering::appendUnsigned(bytes, static_cast<std::uint32_t>(boneNames.size()));
+            const btTransform invFrame = actorFrame.inverse();
+            for (const auto& name : boneNames)
+            {
+                const auto it = bones.find(name);
+                if (it == bones.end())
+                    return {};
+                osg::Vec3f p, scale;
+                osg::Quat rot, so;
+                it->second.decompose(p, rot, scale, so);
+                btQuaternion bq = Misc::Convert::toBullet(rot);
+                if (!std::isfinite(bq.length2()) || bq.length2() < btScalar(1e-12))
+                    return {};
+                bq.normalize();
+                const btTransform world(bq, Misc::Convert::toBullet(p));
+                if (!LimbSevering::finiteRigid(world))
+                    return {};
+                const btTransform relative = invFrame * world;
+                const auto& rp = relative.getOrigin();
+                auto rq = relative.getRotation();
+                if (!validBisectionAnchor(rp, rq))
+                    return {};
+                rq.normalize();
+                for (btScalar value : { rp.x(), rp.y(), rp.z(), rq.x(), rq.y(), rq.z(), rq.w() })
+                    appendBisectionFloat(bytes, static_cast<float>(value));
+            }
+            return bytes;
+        }
+
+        bool decodeBonePoseImpl(std::string_view bytes, const std::vector<std::string>& boneNames,
+            const btTransform& actorFrame, Ragdoll::BoneMatrices& bones)
+        {
+            const std::size_t expected = boneNames.size();
+            if (expected == 0 || expected > 64 || !LimbSevering::finiteRigid(actorFrame)
+                || bytes.size() != 8 + expected * 7 * sizeof(float) || bytes.substr(0, 4) != "RGB1")
+                return false;
+            std::size_t cursor = 4;
+            const auto readU32 = [&]() {
+                std::uint32_t bits = 0;
+                for (unsigned shift = 0; shift < 32; shift += 8)
+                    bits |= std::uint32_t(static_cast<unsigned char>(bytes[cursor++])) << shift;
+                return bits;
+            };
+            if (readU32() != expected)
+                return false;
+            const auto readFloat = [&]() { return std::bit_cast<float>(readU32()); };
+            std::vector<btTransform> decoded;
+            decoded.reserve(expected);
+            for (std::size_t i = 0; i < expected; ++i)
+            {
+                const float x = readFloat(), y = readFloat(), z = readFloat();
+                const float qx = readFloat(), qy = readFloat(), qz = readFloat(), qw = readFloat();
+                const btVector3 p(x, y, z);
+                btQuaternion q(qx, qy, qz, qw);
+                if (!validBisectionAnchor(p, q))
+                    return false;
+                q.normalize();
+                const btTransform transform = actorFrame * btTransform(q, p);
+                if (!LimbSevering::finiteRigid(transform))
+                    return false;
+                decoded.push_back(transform);
+            }
+            for (std::size_t i = 0; i < expected; ++i)
+            {
+                auto it = bones.find(boneNames[i]);
+                if (it == bones.end())
+                    return false;
+                osg::Vec3f oldPos, scale;
+                osg::Quat oldRot, so;
+                it->second.decompose(oldPos, oldRot, scale, so);
+                if (!std::isfinite(scale.x()) || !std::isfinite(scale.y()) || !std::isfinite(scale.z())
+                    || scale.x() <= 1e-4f || scale.y() <= 1e-4f || scale.z() <= 1e-4f)
+                    scale.set(1.f, 1.f, 1.f);
+                it->second = osg::Matrixf::scale(scale)
+                    * osg::Matrixf::rotate(Misc::Convert::toOsg(decoded[i].getRotation()))
+                    * osg::Matrixf::translate(Misc::Convert::toOsg(decoded[i].getOrigin()));
+            }
+            return true;
+        }
+
         struct PartDef
         {
             std::string_view mBone;
@@ -222,6 +309,20 @@ namespace MWPhysics
 
     }
 
+    std::string Ragdoll::encodeBonePose(const MWWorld::Ptr& actor, const std::vector<std::string>& boneNames,
+        const BoneMatrices& bones)
+    {
+        const auto frame = bisectionActorFrame(actor);
+        return frame ? encodeBonePoseImpl(boneNames, bones, *frame) : std::string();
+    }
+
+    bool Ragdoll::decodeBonePose(const MWWorld::Ptr& actor, const std::vector<std::string>& boneNames,
+        std::string_view savedPose, BoneMatrices& bones)
+    {
+        const auto frame = bisectionActorFrame(actor);
+        return frame && decodeBonePoseImpl(savedPose, boneNames, *frame, bones);
+    }
+
     const std::vector<std::string>& Ragdoll::getRequiredBones()
     {
         static const std::vector<std::string> bones = { "Bip01 Pelvis", "Bip01 Spine1", "Bip01 Neck", "Bip01 Head",
@@ -257,7 +358,7 @@ namespace MWPhysics
     Ragdoll::Ragdoll(const MWWorld::Ptr& actor, const BoneMatrices& bones, const osg::Vec3f& velocity,
         const osg::Vec3f& kick, PhysicsTaskScheduler* scheduler, const std::optional<osg::Vec3f>& contact,
         const BoneMotion& motion, const ExtremityVertices& surfaceVertices,
-        const UnsupportedExtremityBones& unsupportedBones, KickProfile kickProfile)
+        const UnsupportedExtremityBones& unsupportedBones, KickProfile kickProfile, bool skipSanitize)
         : mTaskScheduler(scheduler), mInitialRootVelocity(velocity), mInheritedVelocity(velocity),
           mUnsupportedExtremityBones(unsupportedBones)
     {
@@ -440,7 +541,7 @@ namespace MWPhysics
                 addJoint(def.mParent, i, position(def.mBone), def.mSwing1, def.mSwing2, def.mTwist);
         }
         addJointFriction();
-        addToWorld();
+        addToWorld(skipSanitize);
         try { configureEnhancement(); }
         catch (...) { mTaskScheduler->removeRagdollBodies(mBodies, mConstraints, mJointFriction.get()); mRegistered = false; throw; }
         if (Settings::game().mRagdollEnhancement && kick.length2() > 0)
@@ -474,7 +575,7 @@ namespace MWPhysics
 
     Ragdoll::Ragdoll(const MWWorld::Ptr& actor, const CreatureRig& rig, const BoneMatrices& bones,
         const osg::Vec3f& velocity, const osg::Vec3f& kick, PhysicsTaskScheduler* scheduler,
-        const std::optional<osg::Vec3f>& contact, KickProfile kickProfile)
+        const std::optional<osg::Vec3f>& contact, KickProfile kickProfile, bool skipSanitize)
         : mTaskScheduler(scheduler), mInitialRootVelocity(velocity), mInheritedVelocity(velocity), mCreature(true)
     {
         for (const auto& def : rig.mParts)
@@ -608,7 +709,7 @@ namespace MWPhysics
             mJoints.push_back(std::move(joint));
         }
         addJointFriction();
-        addToWorld();
+        addToWorld(skipSanitize);
         try { configureEnhancement(); }
         catch (...) { mTaskScheduler->removeRagdollBodies(mBodies, mConstraints, mJointFriction.get()); mRegistered = false; throw; }
         recordInitialPose(bones);
@@ -645,7 +746,7 @@ namespace MWPhysics
         part.setBody(std::move(body));
     }
 
-    void Ragdoll::addToWorld()
+    void Ragdoll::addToWorld(bool skipSanitize)
     {
         // The parts don't collide with each other: they overlap at the joints.
         for (size_t i = 0; i < mParts.size(); ++i)
@@ -659,7 +760,7 @@ namespace MWPhysics
         for (const auto& joint : mJoints)
             mConstraints.push_back(joint.get());
         std::optional<btVector3> safeAnchor;
-        if (!mParts.empty())
+        if (!skipSanitize && !mParts.empty())
         {
             const osg::Vec3f actorPos = mParts.front()->getPtr().getRefData().getPosition().asVec3();
             const btVector3 rootOrigin = mParts.front()->mBody->getWorldTransform().getOrigin();
@@ -978,6 +1079,12 @@ namespace MWPhysics
         std::array<btTransform, LimbSevering::PartCount> pose;
         std::copy(transforms.begin(), transforms.end(), pose.begin());
         return LimbSevering::encodePose(mSeveredLimbsMask, pose, *frame);
+    }
+
+    void Ragdoll::sleep()
+    {
+        if (mRegistered)
+            mTaskScheduler->sleepRagdollBodies(mBodies);
     }
 
     std::vector<osg::Vec3f> Ragdoll::getHeadState() const

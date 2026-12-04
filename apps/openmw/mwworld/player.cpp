@@ -29,6 +29,7 @@
 #include "../mwmechanics/npcstats.hpp"
 #include "../mwmechanics/spellutil.hpp"
 
+#include "../mwrender/animation.hpp"
 #include "../mwrender/camera.hpp"
 #include "../mwrender/renderingmanager.hpp"
 
@@ -499,7 +500,12 @@ namespace MWWorld
         }
 
         // Sink the camera while sneaking
-        bool sneaking = playerClass.getCreatureStats(player).getStance(MWMechanics::CreatureStats::Stance_Sneak);
+        const auto* anim = world->getAnimation(player);
+        const bool brutalKicking = anim
+            && (anim->isPlaying("brutal_kick") || anim->isPlaying("brutal_kick1h")
+                || anim->isPlaying("brutal_kick1h_low"));
+        bool sneaking
+            = !brutalKicking && playerClass.getCreatureStats(player).getStance(MWMechanics::CreatureStats::Stance_Sneak);
         bool swimming = world->isSwimming(player);
         bool flying = world->isFlying(player);
 

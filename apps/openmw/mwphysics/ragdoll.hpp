@@ -35,15 +35,20 @@ namespace MWPhysics
         static const std::vector<std::string>& getRequiredBones();
         static BoneMotion sampleAnimationMotion(const BoneMatrices& previous, const BoneMatrices& current,
             const osg::Vec3f& actorTranslation, float duration, BoneMotion result = {});
+        static std::string encodeBonePose(const MWWorld::Ptr& actor, const std::vector<std::string>& boneNames,
+            const BoneMatrices& bones);
+        static bool decodeBonePose(const MWWorld::Ptr& actor, const std::vector<std::string>& boneNames,
+            std::string_view savedPose, BoneMatrices& bones);
         Ragdoll(const MWWorld::Ptr& actor, const BoneMatrices& bones, const osg::Vec3f& velocity,
             const osg::Vec3f& kick, PhysicsTaskScheduler* scheduler,
             const std::optional<osg::Vec3f>& contact = std::nullopt, const BoneMotion& motion = {},
             const ExtremityVertices& surfaceVertices = {}, const UnsupportedExtremityBones& unsupportedBones = {},
-            KickProfile kickProfile = KickProfile::Chest);
+            KickProfile kickProfile = KickProfile::Chest, bool skipSanitize = false);
         // A creature's body from its planned rig: no anatomical drives, cuts or equipment release.
         Ragdoll(const MWWorld::Ptr& actor, const CreatureRig& rig, const BoneMatrices& bones,
             const osg::Vec3f& velocity, const osg::Vec3f& kick, PhysicsTaskScheduler* scheduler,
-            const std::optional<osg::Vec3f>& contact = std::nullopt, KickProfile kickProfile = KickProfile::Chest);
+            const std::optional<osg::Vec3f>& contact = std::nullopt, KickProfile kickProfile = KickProfile::Chest,
+            bool skipSanitize = false);
         ~Ragdoll();
         // Render-only interpolation; omitted alpha uses the scheduler's coherent residual clock.
         // Physical transforms and velocities remain the exact latest completed Bullet step.
@@ -73,6 +78,7 @@ namespace MWPhysics
         std::string getBisectionPoseData() const;
         bool detachLimbs(unsigned mask, const osg::Vec3f& cutVelocity, const std::string& savedPose = {});
         std::string getLimbSeveringPoseData() const;
+        void sleep();
         unsigned getSeveredLimbsMask() const { return mSeveredLimbsMask; }
         bool isTorsoDetached() const { return mTorsoDetached; }
         std::vector<osg::Vec3f> getHeadState() const;
@@ -110,7 +116,7 @@ namespace MWPhysics
     private:
         struct Part;
         static void makeBody(Part& part, const btTransform& bodyWorld, float mass, float thickness);
-        void addToWorld();
+        void addToWorld(bool skipSanitize = false);
         void addJointFriction();
         void recordInitialPose(const BoneMatrices& bones);
         void addJoint(size_t parentIndex, size_t childIndex, const osg::Vec3f& position,

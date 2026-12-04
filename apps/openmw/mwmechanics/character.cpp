@@ -4065,6 +4065,8 @@ namespace MWMechanics
             // Can't run and sneak while flying (see speed formula in Npc/Creature::getSpeed)
             bool sneak
                 = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Sneak) && !flying && !inwater;
+            if (isPlayer && isBrutalPlayerKicking())
+                sneak = false;
             if (kineticPlayer && cls.getCreatureStats(mPtr).mBrutalSlideBlocked)
                 sneak = true;
             bool isrunning = cls.getCreatureStats(mPtr).getStance(MWMechanics::CreatureStats::Stance_Run) && !flying;

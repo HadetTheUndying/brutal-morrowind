@@ -28,7 +28,8 @@ local function equipmentKey(actor)
     return table.concat(parts,';')
 end
 local function newEntry(actor,data)
-    return {velocity=data.velocity,age=0,retry=0,equipment=equipmentKey(actor),fromSave=data.fromSave==true}
+    return {velocity=data.velocity,age=0,retry=0,equipment=equipmentKey(actor),fromSave=data.fromSave==true,
+        savedPose=type(data.savedPose)=='string' and #data.savedPose>0 and data.savedPose or nil}
 end
 return {
     eventHandlers = {BrutalRagdollDeath = function(data)
@@ -36,6 +37,9 @@ return {
         if data.actor and data.actor:isValid() and types.Actor.objectIsInstance(data.actor) then
             if not pending[data.actor] then
                 pending[data.actor] = newEntry(data.actor,data)
+            elseif data.fromSave == true and not pending[data.actor].savedPose
+                and type(data.savedPose) == 'string' and #data.savedPose > 0 then
+                pending[data.actor].savedPose = data.savedPose
             end
         end
     end,
@@ -86,8 +90,9 @@ return {
                 if not settings.get('ragdollEnabled') then pending[actor]=nil
                 else
                 entry.age, entry.retry = entry.age+dt, entry.retry-dt
+                local maxAge = (entry.fromSave and not (entry.decapitate or entry.bisect or entry.limbs)) and 1.5 or 10
                 if not actor:isValid() or not actor.cell or not actor.enabled
-                    or not types.Actor.isDead(actor) or entry.age>10 then
+                    or not types.Actor.isDead(actor) or entry.age>maxAge then
                     pending[actor]=nil
                 else
                 local fresh=not entry.fromSave
@@ -114,7 +119,7 @@ return {
                             -- confirms both prepared render geometry and physical detachment.
                             decapitate(actor,entry.velocity,entry.cutDirection)
                         end
-                    elseif state or world.startNpcRagdoll(actor,entry.velocity) then
+                    elseif state or world.startNpcRagdoll(actor,entry.velocity,entry.savedPose,entry.fromSave) then
                         pending[actor]=nil
                     end
                 end

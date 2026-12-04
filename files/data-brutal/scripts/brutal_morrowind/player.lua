@@ -41,6 +41,87 @@ end
 local function carrying()
     return I.BrutalObjectGrab and I.BrutalObjectGrab.status().active
 end
+local function crouched()
+    return self.controls.sneak or (I.BrutalSlide and I.BrutalSlide.status().low)
+end
+
+local function propAimVectors()
+    local viewToWorld = camera.getViewTransform():inverse()
+    local camPos = viewToWorld:apply(util.vector3(0, 0, 0))
+    local forward = (viewToWorld:apply(util.vector3(0, 0, -32)) - camPos):normalize()
+    local eyePos = camera.getMode() == camera.MODE.FirstPerson and camPos
+        or (self.position + util.vector3(0, 0, 110))
+    return eyePos, forward
+end
+
+local function isKickableItem(item)
+    if not item or not item:isValid() or not item.enabled then return false end
+    if types.Light.objectIsInstance(item) then
+        local rec = types.Light.record(item)
+        return rec ~= nil and rec.isCarriable
+    end
+    if type(types.Actor.canHoldObject) == 'function' then
+        return types.Actor.canHoldObject(item)
+    end
+    return types.Item.objectIsInstance(item)
+end
+
+local function hasPropLos(eyePos, item, center, halfZ, radius, physMask)
+    local function clearTo(pt)
+        local delta = pt - eyePos
+        local len = delta:length()
+        if len <= 4 then return true end
+        -- Stop at the item's front face so flat dishes/books flush on a table or shelf
+        -- do not clip the supporting furniture behind them.
+        local trim = math.min(len * 0.15, math.max(3, radius * 0.5))
+        local dest = eyePos + delta * ((len - trim) / len)
+        local ray = nearby.castRay(eyePos, dest, {ignore = self, collisionType = physMask})
+        return not ray.hit or ray.hitObject == item
+    end
+    if clearTo(center) then return true end
+    if halfZ > 2 then
+        -- Items set back on an upper shelf can have their lower center grazed by the
+        -- shelf lip from eye level; test the visible upper part as well.
+        return clearTo(center + util.vector3(0, 0, math.min(12, halfZ * 0.7)))
+    end
+    return false
+end
+
+local function choosePropTarget(direction)
+    local eyePos, aimForward = propAimVectors()
+    local physMask = nearby.COLLISION_TYPE.World + nearby.COLLISION_TYPE.Door + nearby.COLLISION_TYPE.HeightMap
+    local aimBest, aimScore = nil, -math.huge
+    local footBest, footDist = nil, C.reach
+    for _, item in ipairs(nearby.items) do
+        if isKickableItem(item) then
+            local box = item:getBoundingBox()
+            local center = box and box.center or item.position
+            local halfSize = box and box.halfSize or util.vector3(0, 0, 0)
+            local radius = halfSize:length()
+            local offset = center - self.position
+            local flat = util.vector3(offset.x, offset.y, 0)
+            local flatDist = flat:length()
+            local toEye = center - eyePos
+            local eyeDist = toEye:length()
+            if flatDist <= C.reach + 15 and eyeDist > 1 and eyeDist <= C.reach + 35
+                and offset.z >= -25 and offset.z <= 155 then
+                local aimDot = (toEye / eyeDist):dot(aimForward)
+                local aimed = aimDot >= 0.80
+                local floorKick = not aimed and flatDist > 1 and flatDist < footDist
+                    and offset.z <= 75 and (flat / flatDist):dot(direction) >= C.cone
+                if (aimed or floorKick) and hasPropLos(eyePos, item, center, halfSize.z, radius, physMask) then
+                    if aimed then
+                        local score = aimDot - eyeDist * 0.0005
+                        if score > aimScore then aimBest, aimScore = item, score end
+                    else
+                        footBest, footDist = item, flatDist
+                    end
+                end
+            end
+        end
+    end
+    return aimBest or footBest
+end
 
 local function chooseTarget()
     local origin = self.position + util.vector3(0, 0, 55)
@@ -79,7 +160,7 @@ local function tryKick()
         lastResult = 'disabled'
         return false, lastResult
     end
-    if not canKick() then
+    if not canKick() or crouched() then
         lastResult = 'unavailable'
         return false, lastResult
     end
@@ -318,18 +399,7 @@ local function update(dt)
             end
             if not target and physicsAvailable and settings.get('dynamicProps') then
                 -- The global engine API lazily creates a native Bullet body.
-                local from = self.position + util.vector3(0, 0, 40)
-                local best = C.reach
-                for _, item in ipairs(nearby.items) do
-                    local offset = item.position - self.position
-                    local flat = util.vector3(offset.x, offset.y, 0)
-                    local distance = flat:length()
-                    if not types.Light.objectIsInstance(item) and distance > 1 and distance < best and math.abs(offset.z) < 80
-                        and flat:normalize():dot(direction) >= C.cone then
-                        local ray = nearby.castRay(from, item:getBoundingBox().center, {ignore = self})
-                        if not ray.hit or ray.hitObject == item then target, best = item, distance end
-                    end
-                end
+                target = choosePropTarget(direction)
                 if target then
                     payKick(C.kickStaminaOther)
                     core.sendGlobalEvent('BrutalPropImpulse', {item = target, attacker = self, direction = direction})

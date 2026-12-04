@@ -1019,6 +1019,9 @@ namespace MWLua
         actor["getLimbSeveringPoseData"] = [](const Object& object) {
             return MWBase::Environment::get().getWorld()->getNpcLimbSeveringPoseData(object.ptr());
         };
+        actor["getRagdollPoseData"] = [](const Object& object) {
+            return MWBase::Environment::get().getWorld()->getNpcRagdollPoseData(object.ptr());
+        };
         actor["isTorsoSevered"] = [](const Object& object) {
             const auto& ptr = object.ptr();
             if (!ptr.getClass().isNpc()) return false;
@@ -1763,6 +1766,11 @@ namespace MWLua
                             stats.mBrutalDeferOnStrikeLethal = true;
                         target.getClass().onHit(
                             target, damages, weaponId, attackerPtr, successful, sourceType, charged, weak, specialMelee);
+                    }
+                    if (aliveBefore && attackerPtr == MWMechanics::getPlayer() && target != attackerPtr
+                        && target.getClass().isActor() && (specialMelee || brutalSlide || brutalSuperKick))
+                    {
+                        MWBase::Environment::get().getWindowManager()->setEnemy(target);
                     }
                     const float physicalHealthDamage
                         = std::max(0.f, healthNowBeforeOnHit - stats.getHealth().getCurrent());

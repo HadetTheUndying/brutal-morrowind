@@ -26,6 +26,15 @@ namespace MWPhysics
         };
     }
 
+    bool ActorConvexCallback::needsCollision(btBroadphaseProxy* proxy0) const
+    {
+        if (mMe && mMe->getBroadphaseHandle()
+            && !(mMe->getBroadphaseHandle()->m_collisionFilterMask & CollisionType_Actor)
+            && (proxy0->m_collisionFilterGroup & CollisionType_Dynamic) != 0)
+            return false;
+        return ClosestConvexResultCallback::needsCollision(proxy0);
+    }
+
     btScalar ActorConvexCallback::addSingleResult(
         btCollisionWorld::LocalConvexResult& convexResult, bool normalInWorldSpace)
     {

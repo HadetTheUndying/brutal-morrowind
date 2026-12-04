@@ -317,7 +317,8 @@ namespace MWPhysics
         void moveDynamicObjects();
         void createNpcRagdoll(const MWWorld::Ptr& ptr,
             const std::map<std::string, osg::Matrixf, std::less<>>& bones, const osg::Vec3f& kick,
-            const std::optional<osg::Vec3f>& contact = std::nullopt);
+            const std::optional<osg::Vec3f>& contact = std::nullopt, bool fromSave = false,
+            bool skipSanitize = false);
         bool applyNpcRagdollKick(const MWWorld::Ptr& ptr, const osg::Vec3f& velocity, const osg::Vec3f& point);
         void stopNpcRagdoll(const MWWorld::Ptr& ptr);
         bool detachNpcRagdollHead(const MWWorld::Ptr& ptr, const osg::Vec3f& cutVelocity,

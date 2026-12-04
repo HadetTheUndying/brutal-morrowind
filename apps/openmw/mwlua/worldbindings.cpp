@@ -532,17 +532,22 @@ namespace MWLua
             for (const auto& [key,value]:values) state[key]=value;
             return state;
         };
-        api["startNpcRagdoll"] = [context](const GObject& object, Misc::FiniteVec3f value) {
+        api["startNpcRagdoll"] = [context](const GObject& object, Misc::FiniteVec3f value,
+                                     sol::optional<std::string> savedPose, sol::optional<bool> fromSave) {
             const osg::Vec3f kick = value;
             if (kick.length2() > 1000.f * 1000.f)
                 throw std::runtime_error("Ragdoll velocity change must be <= 1000 units/s");
+            std::string pose = savedPose.value_or("");
+            if (pose.size() > 2048)
+                throw std::runtime_error("Ragdoll pose exceeds bounded save size");
+            const bool restore = fromSave.value_or(false) || !pose.empty();
             const auto initial = object.ptrOrEmpty();
             if (initial.isEmpty() || !MWBase::Environment::get().getWorld()->canStartNpcRagdoll(initial))
                 return false;
-            context.mLuaManager->addAction([object, kick] {
+            context.mLuaManager->addAction([object, kick, pose = std::move(pose), restore] {
                 const auto ptr = object.ptrOrEmpty();
                 if (!ptr.isEmpty())
-                    MWBase::Environment::get().getWorld()->startNpcRagdoll(ptr, kick);
+                    MWBase::Environment::get().getWorld()->startNpcRagdoll(ptr, kick, std::nullopt, pose, restore);
             }, "StartNpcRagdoll");
             return true; // accepted for queueing; object/state is checked again by the action
         };
@@ -790,8 +795,8 @@ namespace MWLua
             const auto type = object.ptr().getType();
             if (type != ESM::REC_MISC && type != ESM::REC_BOOK && type != ESM::REC_WEAP
                 && type != ESM::REC_ARMO && type != ESM::REC_CLOT && type != ESM::REC_ALCH
-                && type != ESM::REC_INGR && type != ESM::REC_LIGH && type != ESM::REC_LOCK
-                && type != ESM::REC_PROB && type != ESM::REC_REPA)
+                && type != ESM::REC_APPA && type != ESM::REC_INGR && type != ESM::REC_LIGH
+                && type != ESM::REC_LOCK && type != ESM::REC_PROB && type != ESM::REC_REPA)
                 throw std::runtime_error("Dynamic prop: a loose inventory object is required");
             context.mLuaManager->addAction([object, impulse, mass] {
                 const auto ptr = object.ptrOrEmpty();

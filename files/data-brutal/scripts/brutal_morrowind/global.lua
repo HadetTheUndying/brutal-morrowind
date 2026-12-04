@@ -26,15 +26,24 @@ return {
         local item, attacker = data.item, data.attacker
         if not item or not item:isValid() or not item.enabled or not item.cell
             or not attacker or not attacker:isValid() or types.Actor.isDead(attacker)
-            or not item.cell:isInSameSpace(attacker) or not types.Item.objectIsInstance(item)
-            or types.Light.objectIsInstance(item) or (item.position-attacker.position):length() > C.reach+20 then return end
+            or not item.cell:isInSameSpace(attacker) or not types.Item.objectIsInstance(item) then return end
+        if types.Light.objectIsInstance(item) then
+            local lightRec = types.Light.record(item)
+            if not lightRec or not lightRec.isCarriable then return end
+        end
+        local box = item:getBoundingBox()
+        local center = box and box.center or item.position
+        local delta = center - attacker.position
+        local flatDist = util.vector3(delta.x, delta.y, 0):length()
+        if flatDist > C.reach + 35 or delta.z < -40 or delta.z > 175 then return end
         local direction = util.vector3(data.direction.x, data.direction.y, 0)
         if direction:length() < 0.1 then return end
         -- Morrowind weight is converted to a tuned gameplay mass, not claimed SI data.
         local record = item.type.record(item)
         local mass = math.max(0.25, math.min(50, (record.weight or 1) * 0.5))
-        local velocity = direction:normalize() * math.min(700, 350/mass)
-            + util.vector3(0, 0, math.min(180, 90/mass))
+        local rootMass = math.sqrt(mass)
+        local velocity = direction:normalize() * math.max(120, math.min(680, 360 / rootMass))
+            + util.vector3(0, 0, math.max(45, math.min(180, 100 / rootMass)))
         world.applyObjectImpulse(item, velocity * mass, mass)
     end, BrutalGrabRequest = function(data)
         if not S.get('enabled') or not S.get('objectGrabEnabled') then return end

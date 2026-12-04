@@ -51,9 +51,17 @@ namespace MWPhysics
         public:
             explicit ContactCollectionCallback(const btCollisionObject& me, const osg::Vec3f& velocity)
                 : mVelocity(Misc::Convert::toBullet(velocity))
+                , mIgnoreDynamic(!(me.getBroadphaseHandle()->m_collisionFilterMask & CollisionType_Actor))
             {
                 m_collisionFilterGroup = me.getBroadphaseHandle()->m_collisionFilterGroup;
                 m_collisionFilterMask = me.getBroadphaseHandle()->m_collisionFilterMask & ~CollisionType_Projectile;
+            }
+
+            bool needsCollision(btBroadphaseProxy* proxy0) const override
+            {
+                if (mIgnoreDynamic && (proxy0->m_collisionFilterGroup & CollisionType_Dynamic) != 0)
+                    return false;
+                return ContactResultCallback::needsCollision(proxy0);
             }
 
             btScalar addSingleResult(btManifoldPoint& contact, const btCollisionObjectWrapper* colObj0Wrap,
@@ -94,6 +102,7 @@ namespace MWPhysics
 
         protected:
             btVector3 mVelocity;
+            bool mIgnoreDynamic = false;
         };
     }
 

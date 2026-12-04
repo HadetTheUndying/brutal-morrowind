@@ -807,7 +807,8 @@ namespace MWPhysics
             object->makeDynamic(mass);
             auto* body = btRigidBody::upcast(object->getCollisionObject());
             world->addRigidBody(body, CollisionType_World | CollisionType_Dynamic,
-                CollisionType_World | CollisionType_Dynamic | CollisionType_Door | CollisionType_HeightMap | CollisionType_Actor | CollisionType_Projectile);
+                CollisionType_World | CollisionType_Dynamic | CollisionType_Door | CollisionType_HeightMap
+                    | CollisionType_Actor | CollisionType_Projectile | CollisionType_CameraOnly);
             mCollisionObjects.insert(body);
             mDynamicObjects.emplace_back(object);
             mDynamicTransforms.emplace(body, DynamicTransformHistory(body->getWorldTransform()));
@@ -856,7 +857,7 @@ namespace MWPhysics
             using ClosestRayResultCallback::ClosestRayResultCallback;
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
-                if (!(proxy->m_collisionFilterGroup & (CollisionType_World | CollisionType_HeightMap))
+                if (!(proxy->m_collisionFilterGroup & (CollisionType_World | CollisionType_HeightMap | CollisionType_CameraOnly))
                     || (proxy->m_collisionFilterGroup & (CollisionType_Dynamic | CollisionType_Actor)))
                     return false;
                 const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
@@ -872,7 +873,7 @@ namespace MWPhysics
                 continue;
             StaticFloor ray(from, to);
             mCollisionWorld->rayTest(from, to, ray);
-            if (!ray.hasHit() || ray.m_hitNormalWorld.z() < .5f)
+            if (!ray.hasHit() || std::abs(ray.m_hitNormalWorld.z()) < .5f)
                 continue;
             // The pose before this step was above the floor. The item has met the floor, so it keeps
             // no motion: nothing is added, and a resting item still comes to sleep.
@@ -892,7 +893,7 @@ namespace MWPhysics
             using ClosestRayResultCallback::ClosestRayResultCallback;
             bool needsCollision(btBroadphaseProxy* proxy) const override
             {
-                if (!(proxy->m_collisionFilterGroup & (CollisionType_World | CollisionType_Door | CollisionType_HeightMap))
+                if (!(proxy->m_collisionFilterGroup & (CollisionType_World | CollisionType_Door | CollisionType_HeightMap | CollisionType_CameraOnly))
                     || (proxy->m_collisionFilterGroup & (CollisionType_Dynamic | CollisionType_Actor)))
                     return false;
                 const auto* object = static_cast<const btCollisionObject*>(proxy->m_clientObject);
@@ -1153,7 +1154,7 @@ namespace MWPhysics
         // World/dynamic contacts and ordinary physical ray queries stay enabled.
         world->addRigidBody(body, CollisionType_World | CollisionType_Dynamic,
             CollisionType_World | CollisionType_Dynamic | CollisionType_Door | CollisionType_HeightMap
-                | CollisionType_Projectile);
+                | CollisionType_Projectile | CollisionType_CameraOnly);
         mCollisionObjects.insert(body);
         mDynamicObjects.emplace_back(object);
         mDynamicTransforms.emplace(body, DynamicTransformHistory(body->getWorldTransform()));
@@ -1236,10 +1237,10 @@ namespace MWPhysics
     {
         constexpr int sGrabHeldGroup = CollisionType_World | CollisionType_Dynamic;
         constexpr int sGrabHeldMask = CollisionType_World | CollisionType_Dynamic | CollisionType_Door
-            | CollisionType_HeightMap | CollisionType_Projectile;
+            | CollisionType_HeightMap | CollisionType_Projectile | CollisionType_CameraOnly;
         constexpr int sGrabNormalMask = sGrabHeldMask | CollisionType_Actor;
         constexpr int sRagdollMask = CollisionType_World | CollisionType_Door | CollisionType_HeightMap
-            | CollisionType_Dynamic | CollisionType_Projectile;
+            | CollisionType_Dynamic | CollisionType_Projectile | CollisionType_CameraOnly;
 
         void setGrabCollisionFilter(btDiscreteDynamicsWorld* world, btRigidBody* body, int group, int mask)
         {
@@ -1257,8 +1258,7 @@ namespace MWPhysics
             body->setMassProps(mass, inertia);
             body->updateInertiaTensor();
             body->setCollisionFlags(body->getCollisionFlags() & ~btCollisionObject::CF_KINEMATIC_OBJECT);
-            setGrabCollisionFilter(world, body, ragdoll ? CollisionType_Dynamic : sGrabHeldGroup,
-                ragdoll ? sRagdollMask : sGrabHeldMask);
+            setGrabCollisionFilter(world, body, ragdoll ? CollisionType_Dynamic : sGrabHeldGroup, sGrabHeldMask);
         }
 
         template <class IsRagdoll>
@@ -1495,7 +1495,8 @@ namespace MWPhysics
         const auto orientation = Misc::Convert::toBullet(rotation);
         btCollisionWorld::ClosestConvexResultCallback hit(start, end);
         hit.m_collisionFilterGroup = CollisionType_Dynamic;
-        hit.m_collisionFilterMask = CollisionType_World | CollisionType_Door | CollisionType_HeightMap;
+        hit.m_collisionFilterMask = CollisionType_World | CollisionType_Door | CollisionType_HeightMap
+            | CollisionType_CameraOnly;
         const auto sweep = [&](const btRigidBody* body, const btTransform& relative) {
             const auto* shape = body->getCollisionShape();
             if (shape->isConvex())
@@ -2293,6 +2294,26 @@ namespace MWPhysics
         }
         // Eleven linked bodies benefit from the donor's firmer solver setting.
         world->getSolverInfo().m_numIterations = std::max(world->getSolverInfo().m_numIterations, 20);
+    }
+
+    void PhysicsTaskScheduler::sleepRagdollBodies(const std::vector<btRigidBody*>& bodies)
+    {
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
+        for (auto* body : bodies)
+        {
+            if (!body)
+                continue;
+            body->setLinearVelocity(btVector3(0, 0, 0));
+            body->setAngularVelocity(btVector3(0, 0, 0));
+            body->setInterpolationLinearVelocity(btVector3(0, 0, 0));
+            body->setInterpolationAngularVelocity(btVector3(0, 0, 0));
+            body->clearForces();
+            body->setActivationState(ISLAND_SLEEPING);
+            if (auto it = mRagdollTransforms.find(body); it != mRagdollTransforms.end())
+                it->second = RagdollTransformHistory{ body->getWorldTransform(), body->getWorldTransform() };
+            if (auto it = mRagdollStepTransforms.find(body); it != mRagdollStepTransforms.end())
+                it->second = body->getWorldTransform();
+        }
     }
 
     void PhysicsTaskScheduler::removeRagdollBodies(const std::vector<btRigidBody*>& bodies,
