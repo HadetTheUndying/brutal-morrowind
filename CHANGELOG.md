@@ -1,3 +1,13 @@
+Brutal Morrowind 0.4.1
+----------------------------
+
+    Adrenaline: Full (100%) adrenaline now stays locked in combat (immune to combat decay, lull drain, and unblocked damage penalties; still drains on active healing, clinch loss, leaving combat after the grace period, or spending). Combat decay and lull timers pause during active windups, swings, blocks/parries, kicks, slides, special attacks, and clinches (capped at 20 seconds between active exchanges while below 100%), and already-reserved finishers are no longer canceled mid-windup or mid-swing. Active healing tracking moved to C++ so spells, potions, scrolls, and cast-when-used items still penalize adrenaline while Constant Effect worn regeneration, permanent abilities, and Absorb Health do not.
+    First-Person & Camera: Retargeted Dark Messiah unarmed idle hands to match Dark Messiah's relaxed stance without pitch drift, removed equip/unequip camera bob, smoothly damped arm pitch blending across controller rebuilds, prevented unarmed kick torso animations from whipping idle arms, kept the first-person camera anchored to the body when jumping in place while looking down, and fixed equipped weapons remaining invisible after grabbing or throwing objects.
+    Combat, Kicks & Finishers: Sprint rush charges now use the horizontal slash windup and block mid-rush jumping, ground finishers no longer launch prone ragdoll victims away from the blade, kicking while crouched is disallowed (with standing camera height preserved if sneak is pressed mid-kick), and kick swing/impact audio now plays reliably at normalized volumes against props, crates, doors, and solid surfaces. Living enemies now display their health bar when hit by kicks, bashes, slides, ledge falls, and thrown objects.
+    Physics, Ragdolls & Blood: Heavy and long gear (Daedric armor/weapons, polearms, staves) can now be grabbed with a clamped grip, dynamic props and ragdolls collide with floor rugs and mats, ragdoll bone poses save and restore cleanly across save/reload (without dead non-ragdoll actors blocking dynamic props), item kicks aim from the crosshair/eye (supporting apparatus, carriable lights, and visual-bounds fallback), and blood decals now project onto severed corpses and onto weapons striking red-blooded corpses.
+    Stability & Installer: Fixed a water RefractionCamera crash when secondary cameras lack a PostProcessor, and stabilized the Windows NSIS Start Menu folder name across versions.
+    Updating: Uses Dark Messiah import recipe 42 (updated from recipe 41 in 0.4.0 and recipe 38 in 0.3.4 for the updated unarmed idle animations). Choose Import and play in the launcher to rebuild the import; saves and settings carry over.
+
 Brutal Morrowind 0.4.0
 ----------------------------
 
