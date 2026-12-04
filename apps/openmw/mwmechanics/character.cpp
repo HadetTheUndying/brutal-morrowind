@@ -3162,7 +3162,7 @@ namespace MWMechanics
                 mAnimation->detachArrow();
                 mAnimation->showWeapons(false);
                 mAnimation->showCarriedLeft(false);
-                mUpperBodyState = UpperBodyState::WeaponEquipped;
+                mUpperBodyState = UpperBodyState::None;
                 mReadyToHit = false;
                 stats.mBrutalSlashRight = false;
                 stats.mBrutalSlideAttack = false;
@@ -3827,6 +3827,17 @@ namespace MWMechanics
                         mAnimation->showWeapons(false);
                     }
                 }
+                if (mUpperBodyState == UpperBodyState::Equipping && isRealWeapon(mWeaponType)
+                    && !mAnimation->getWeaponsShown())
+                {
+                    mAnimation->showWeapons(true);
+                    if (mAnimation->useShieldAnimations())
+                    {
+                        mAnimation->disable("shield");
+                        mAnimation->showCarriedLeft(updateCarriedLeftVisible(mWeaponType));
+                    }
+                }
+
                 // We should not break swim, sneak, or first-person crossbow idle loops on reload completion.
                 if (mResetIdleOnAttackEnd && mIdleState != CharState_IdleSneak && mIdleState != CharState_IdleSwim
                     && !(mPtr == getPlayer() && mWeaponType == ESM::Weapon::MarksmanCrossbow && brutalDmFirstPerson()
@@ -3841,9 +3852,18 @@ namespace MWMechanics
             {
                 if (animPlaying)
                     mAnimation->disable(mCurrentWeapon);
+                if (mAnimation->getWeaponsShown())
+                    mAnimation->showWeapons(false);
                 mUpperBodyState = UpperBodyState::None;
                 mWeaponType = ESM::Weapon::None;
             }
+        }
+
+        if (mUpperBodyState == UpperBodyState::WeaponEquipped && isRealWeapon(mWeaponType) && weaptype == mWeaponType
+            && !stats.mBrutalCarryingObject && !mAnimation->getWeaponsShown())
+        {
+            mAnimation->showWeapons(true);
+            mAnimation->showCarriedLeft(updateCarriedLeftVisible(mWeaponType));
         }
 
         mAnimation->setPitchFactor(0.f);
@@ -5890,7 +5910,26 @@ namespace MWMechanics
         mAttackSuccess = false;
         mAttackStrength = -1.f;
         setAttackingOrSpell(false);
-        if (mUpperBodyState != UpperBodyState::None)
+        // The disabled weapon animation may be an equip or unequip that has not reached its
+        // attach/detach key yet; that key will not come, so finish the change here.
+        if (mUpperBodyState == UpperBodyState::Equipping)
+        {
+            if (isRealWeapon(mWeaponType))
+                mAnimation->showWeapons(true);
+            if (mAnimation->useShieldAnimations())
+            {
+                mAnimation->disable("shield");
+                mAnimation->showCarriedLeft(updateCarriedLeftVisible(mWeaponType));
+            }
+            mUpperBodyState = UpperBodyState::WeaponEquipped;
+        }
+        else if (mUpperBodyState == UpperBodyState::Unequipping)
+        {
+            mAnimation->showWeapons(false);
+            mUpperBodyState = UpperBodyState::None;
+            mWeaponType = ESM::Weapon::None;
+        }
+        else if (mUpperBodyState != UpperBodyState::None)
             mUpperBodyState = UpperBodyState::WeaponEquipped;
         mResetIdleOnAttackEnd = false;
     }
@@ -7469,10 +7508,27 @@ namespace MWMechanics
         mBrutalFastHeld = 0.f;
         resetBrutalFastContinuation();
         setAttackingOrSpell(false);
-        if (mUpperBodyState != UpperBodyState::None)
+        if (mUpperBodyState > UpperBodyState::WeaponEquipped)
             mUpperBodyState = UpperBodyState::WeaponEquipped;
 
         refreshCurrentAnims(mIdleState, mMovementState, mJumpState, true);
+
+        if (mUpperBodyState == UpperBodyState::Equipping
+            && (mCurrentWeapon.empty() || !mAnimation->getInfo(mCurrentWeapon)))
+        {
+            if (isRealWeapon(mWeaponType))
+                mAnimation->showWeapons(true);
+            mAnimation->showCarriedLeft(updateCarriedLeftVisible(mWeaponType));
+            mUpperBodyState = UpperBodyState::WeaponEquipped;
+        }
+        else if (mUpperBodyState == UpperBodyState::Unequipping
+            && (mCurrentWeapon.empty() || !mAnimation->getInfo(mCurrentWeapon)))
+        {
+            mAnimation->showWeapons(false);
+            mAnimation->showCarriedLeft(updateCarriedLeftVisible(ESM::Weapon::None));
+            mUpperBodyState = UpperBodyState::None;
+            mWeaponType = ESM::Weapon::None;
+        }
 
         if (mDeathState != CharState_None)
         {

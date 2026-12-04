@@ -708,17 +708,21 @@ namespace MWLua
         actor["setBrutalCarryingObject"] = [context](const SelfObject& self, bool carrying) {
             if (self.ptr() != MWMechanics::getPlayer())
                 throw std::runtime_error("setBrutalCarryingObject requires player SELF");
+            auto& immediateStats = self.ptr().getClass().getCreatureStats(self.ptr());
+            immediateStats.mBrutalCarryingObject = carrying;
+            if (carrying)
+            {
+                immediateStats.setDrawState(MWMechanics::DrawState::Nothing);
+                immediateStats.mBrutalBlockRequested = immediateStats.mBrutalBlockRaised
+                    = immediateStats.mBrutalParry = false;
+            }
             context.mLuaManager->addAction([object = Object(self), carrying] {
                 const auto ptr = object.ptrOrEmpty();
                 if (ptr.isEmpty() || !ptr.getClass().isActor())
                     return;
                 auto& stats = ptr.getClass().getCreatureStats(ptr);
-                stats.mBrutalCarryingObject = carrying;
-                if (carrying)
-                {
-                    stats.setDrawState(MWMechanics::DrawState::Nothing);
-                    stats.mBrutalBlockRequested = stats.mBrutalBlockRaised = stats.mBrutalParry = false;
-                }
+                if (stats.mBrutalCarryingObject != carrying)
+                    return;
                 MWBase::Environment::get().getMechanicsManager()->forceStateUpdate(ptr);
             }, "SetBrutalCarryingObject");
         };
