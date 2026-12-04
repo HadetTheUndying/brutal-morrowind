@@ -49,7 +49,10 @@ namespace MWRender
             std::vector<Cut> requestedCuts, const BoneWorld& posedBones, const BoneWorld& liveBones,
             const BoneRegion& boneRegion, const BoneTargets& boneTargets, const BoneTargets& distalTargets,
             osg::StateSet* stumpCap, osg::StateSet* fragmentCap);
-        void addDecal(osg::Drawable* source, const SceneUtil::SurfaceDecals::PatchData& patch);
+        void bindDecalSource(osg::Drawable* source, int part, unsigned ordinal,
+            const std::string& model, std::uint64_t fingerprint);
+        void addDecal(int part, unsigned ordinal, const std::string& model, std::uint64_t fingerprint,
+            const SceneUtil::SurfaceDecals::PatchData& patch);
         void clearDecals();
         void prepareDrawBuffers();
     };

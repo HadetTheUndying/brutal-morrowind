@@ -10,6 +10,7 @@
 #include <osg/BufferObject>
 #include <osg/Material>
 #include <osg/TriangleIndexFunctor>
+#include <osg/ValueObject>
 #include <osg/observer_ptr>
 #include <osgUtil/CullVisitor>
 #include <osgUtil/IntersectionVisitor>
@@ -36,6 +37,7 @@ namespace MWRender
             osg::observer_ptr<osg::Drawable> sourceDrawable;
             osg::NodePath sourcePath;
             bool bodySkin = false;
+            int part = -1;
             BoneWorld liveBones;
             std::map<std::string, osg::Matrixf, Misc::StringUtils::CiComp> neckBoneOverrides;
             std::vector<bool> neckVertices;
@@ -155,7 +157,7 @@ namespace MWRender
                     if(auto* tangents=dynamic_cast<osg::Vec4Array*>(geometry->getTexCoordArray(7)))
                         for(auto& t:*tangents){auto xyz=osg::Matrixf::transform3x3(osg::Vec3f(t.x(),t.y(),t.z()),matrix);t=osg::Vec4f(xyz,t.w());}
                 }
-                Snapshot snapshot{ geometry, hair, helmet, {}, &drawable, path, false, {}, {}, {} };
+                Snapshot snapshot{ geometry, hair, helmet, {}, &drawable, path, false, -1, {}, {}, {} };
                 // Keep the actual local state stack, including shader AddedState metadata.
                 // Flattening the entire world stack can reinterpret normal/shadow textures as diffuse maps.
                 auto start=std::find(path.begin(),path.end(),partRoot);
@@ -508,6 +510,7 @@ namespace MWRender
                 auto surface = makeArticulatedSurface(source, std::move(lowerDecal), patch.stateSet, {}, true);
                 surface->setNodeMask(patch.mask);
                 surface->setName("Decapitated NPC articulated blood decal");
+                surface->setUserValue("shaderPrefix", std::string("blooddecal"));
                 lower->addChild(surface);
                 articulatedSurfaces.push_back(surface);
             }
@@ -516,6 +519,7 @@ namespace MWRender
                 auto geom = makeGeometry(upperDecal, patch.stateSet, bloodHeadInverse);
                 geom->setNodeMask(patch.mask);
                 geom->setName("Frozen NPC blood decal");
+                geom->setUserValue("shaderPrefix", std::string("blooddecal"));
                 upper->addChild(geom);
             }
         }
@@ -598,6 +602,7 @@ namespace MWRender
                     continue;
                 BloodSource source;
                 source.sourceDrawable = snapshot.sourceDrawable;
+                source.part = snapshot.part;
                 // A range copy has no shared VBO and keeps only the exact cut
                 // pose, including the head correction used for this build.
                 source.positions = new osg::Vec3Array(positions->begin(), positions->end());

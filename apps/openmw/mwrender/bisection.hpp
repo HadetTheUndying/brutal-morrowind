@@ -41,7 +41,10 @@ namespace MWRender
             const BoneWorld& bones, const BoneWorld& liveBones, const BoneSide& boneSide, const LimbSide& limbSide,
             const osg::Matrixf& pelvis, const osg::Matrixf& spine, const osg::Vec3f& axis,
             float offset, osg::StateSet* lowerCap, osg::StateSet* upperCap);
-        void addDecal(osg::Drawable* source, const SceneUtil::SurfaceDecals::PatchData& patch);
+        void bindDecalSource(osg::Drawable* source, int part, unsigned ordinal,
+            const std::string& model, std::uint64_t fingerprint);
+        void addDecal(int part, unsigned ordinal, const std::string& model, std::uint64_t fingerprint,
+            const SceneUtil::SurfaceDecals::PatchData& patch);
         void clearDecals();
         // Called after shader recreation. Both draw buffers retain its material
         // state and have independent dynamic arrays/VBOs, as RigGeometry does.

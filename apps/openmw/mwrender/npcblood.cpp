@@ -35,6 +35,7 @@
 #include <set>
 #include <osg/FrameStamp>
 #include <osg/TriangleIndexFunctor>
+#include <osg/ValueObject>
 #include <osgUtil/CullVisitor>
 
 namespace MWRender
@@ -742,8 +743,10 @@ namespace MWRender
                     if (!vertices)
                         continue;
                     std::vector<osg::Vec3d> world(vertices->begin(), vertices->end());
-                    auto projection = SceneUtil::DecalProjector::project(
-                        world, s.triangles, osg::Vec3d(position), osg::Vec3d(outward), tangent, size, size);
+                    const double partSize = s.part == ESM::PRT_Head ? size * 0.65 : size;
+                    const double depth = std::max(6.0, partSize * 0.55);
+                    auto projection = SceneUtil::DecalProjector::project(world, s.triangles, osg::Vec3d(position),
+                        osg::Vec3d(outward), tangent, partSize, partSize, depth, 16.0, true);
                     if (!projection.vertices.empty() && projection.distance < best.distance)
                     {
                         best = std::move(projection);
@@ -777,22 +780,16 @@ namespace MWRender
             if (mDecapitation)
             {
                 transferBloodDecalsToHead(*mDecapitation);
-                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->lower);
-                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->upper);
                 mDecapitation->prepareDrawBuffers();
             }
             if (mBisection)
             {
                 transferBloodDecalsToTorso(*mBisection);
-                mResourceSystem->getSceneManager()->recreateShaders(mBisection->lower);
-                mResourceSystem->getSceneManager()->recreateShaders(mBisection->upper);
                 mBisection->prepareDrawBuffers();
             }
             if (mLimbSevering)
             {
                 transferBloodDecalsToLimbs(*mLimbSevering);
-                for (const auto& region : mLimbSevering->regions)
-                    mResourceSystem->getSceneManager()->recreateShaders(region);
                 mLimbSevering->prepareDrawBuffers();
             }
             ++blood.added;
@@ -839,22 +836,16 @@ namespace MWRender
             if (mDecapitation)
             {
                 transferBloodDecalsToHead(*mDecapitation);
-                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->lower);
-                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->upper);
                 mDecapitation->prepareDrawBuffers();
             }
             if (mBisection)
             {
                 transferBloodDecalsToTorso(*mBisection);
-                mResourceSystem->getSceneManager()->recreateShaders(mBisection->lower);
-                mResourceSystem->getSceneManager()->recreateShaders(mBisection->upper);
                 mBisection->prepareDrawBuffers();
             }
             if (mLimbSevering)
             {
                 transferBloodDecalsToLimbs(*mLimbSevering);
-                for (const auto& region : mLimbSevering->regions)
-                    mResourceSystem->getSceneManager()->recreateShaders(region);
                 mLimbSevering->prepareDrawBuffers();
             }
             return true;
@@ -907,56 +898,58 @@ namespace MWRender
             { "cutFlowCores", mCutBloodFlow ? double(mCutBloodFlow->cores) : 0. } };
     }
 
-    void NpcAnimation::transferBloodDecalsToTorso(BisectionGeometry& target)
+    void NpcAnimation::transferBloodDecalsToTorso(BisectionGeometry& target, bool bindSources)
     {
+        if (bindSources)
+        {
+            std::vector<Surface> surfaces;
+            for (auto part : { ESM::PRT_Cuirass, ESM::PRT_Groin, ESM::PRT_Skirt })
+                if (mObjectParts[part])
+                {
+                    SurfacesVisitor visitor(surfaces, part, mPartModels[part]);
+                    visitor.setNodeMaskOverride(~0u);
+                    visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
+                }
+            for (const auto& surface : surfaces)
+                target.bindDecalSource(surface.drawable, surface.part, surface.ordinal, surface.model, surface.fingerprint);
+        }
         target.clearDecals();
         if (!mBloodDecals || !Settings::game().mNpcBloodDecals) return;
-        std::vector<Surface> surfaces;
-        for (auto part : { ESM::PRT_Cuirass, ESM::PRT_Groin, ESM::PRT_Skirt })
-            if (mObjectParts[part])
-            {
-                SurfacesVisitor visitor(surfaces, part, mPartModels[part]);
-                visitor.setNodeMaskOverride(~0u);
-                visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
-            }
         for (const auto& record : mBloodDecals->records)
-            for (const auto& surface : surfaces)
-                if (record.part == surface.part && record.ordinal == surface.ordinal && record.model == surface.model
-                    && record.fingerprint == surface.fingerprint && record.style < mBloodDecals->states.size()
-                    && mBloodDecals->states[record.style])
-                {
-                    SceneUtil::SurfaceDecals::PatchData patch{ record.anchors, mBloodDecals->states[record.style], Mask_Effect };
-                    for (auto& anchor : patch.vertices)
-                        anchor.weights /= anchor.weights.x() + anchor.weights.y() + anchor.weights.z();
-                    target.addDecal(surface.drawable, patch);
-                    break;
-                }
+            if (record.style < mBloodDecals->states.size() && mBloodDecals->states[record.style])
+            {
+                SceneUtil::SurfaceDecals::PatchData patch{ record.anchors, mBloodDecals->states[record.style], Mask_Effect };
+                for (auto& anchor : patch.vertices)
+                    anchor.weights /= anchor.weights.x() + anchor.weights.y() + anchor.weights.z();
+                target.addDecal(record.part, record.ordinal, record.model, record.fingerprint, patch);
+            }
     }
 
-    void NpcAnimation::transferBloodDecalsToLimbs(LimbSeveringGeometry& target)
+    void NpcAnimation::transferBloodDecalsToLimbs(LimbSeveringGeometry& target, bool bindSources)
     {
+        if (bindSources)
+        {
+            std::vector<Surface> surfaces;
+            for (int part = 0; part < ESM::PRT_Count; ++part)
+                if (mObjectParts[part] && part != ESM::PRT_Weapon && part != ESM::PRT_Shield)
+                {
+                    SurfacesVisitor visitor(surfaces, part, mPartModels[part]);
+                    visitor.setNodeMaskOverride(~0u);
+                    visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
+                }
+            for (const auto& surface : surfaces)
+                target.bindDecalSource(surface.drawable, surface.part, surface.ordinal, surface.model, surface.fingerprint);
+        }
         target.clearDecals();
         if (!mBloodDecals || !Settings::game().mNpcBloodDecals) return;
-        std::vector<Surface> surfaces;
-        for (int part = 0; part < ESM::PRT_Count; ++part)
-            if (mObjectParts[part] && part != ESM::PRT_Weapon && part != ESM::PRT_Shield)
-            {
-                SurfacesVisitor visitor(surfaces, part, mPartModels[part]);
-                visitor.setNodeMaskOverride(~0u);
-                visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
-            }
         for (const auto& record : mBloodDecals->records)
-            for (const auto& surface : surfaces)
-                if (record.part == surface.part && record.ordinal == surface.ordinal && record.model == surface.model
-                    && record.fingerprint == surface.fingerprint && record.style < mBloodDecals->states.size()
-                    && mBloodDecals->states[record.style])
-                {
-                    SceneUtil::SurfaceDecals::PatchData patch{ record.anchors, mBloodDecals->states[record.style], Mask_Effect };
-                    for (auto& anchor : patch.vertices)
-                        anchor.weights /= anchor.weights.x() + anchor.weights.y() + anchor.weights.z();
-                    target.addDecal(surface.drawable, patch);
-                    break;
-                }
+            if (record.style < mBloodDecals->states.size() && mBloodDecals->states[record.style])
+            {
+                SceneUtil::SurfaceDecals::PatchData patch{ record.anchors, mBloodDecals->states[record.style], Mask_Effect };
+                for (auto& anchor : patch.vertices)
+                    anchor.weights /= anchor.weights.x() + anchor.weights.y() + anchor.weights.z();
+                target.addDecal(record.part, record.ordinal, record.model, record.fingerprint, patch);
+            }
     }
 
     void NpcAnimation::transferBloodDecalsToHead(DecapitationGeometry& target, bool bindSources)
@@ -976,7 +969,7 @@ namespace MWRender
                 osg::ref_ptr<osg::Drawable> drawable;
                 if (cached.sourceDrawable.lock(drawable))
                     for (const auto& surface : surfaces)
-                        if (surface.drawable == drawable)
+                        if ((cached.part < 0 || cached.part == surface.part) && surface.drawable == drawable)
                         {
                             cached.part = surface.part;
                             cached.ordinal = surface.ordinal;
@@ -1045,6 +1038,7 @@ namespace MWRender
                             vertices, patch.stateSet, side ? target.bloodHeadInverse : target.bloodNeckInverse);
                         frozen->setNodeMask(Mask_Effect);
                         frozen->setName("Frozen NPC blood decal");
+                        frozen->setUserValue("shaderPrefix", std::string("blooddecal"));
                         replacements[side].push_back(frozen);
                     }
                     break;

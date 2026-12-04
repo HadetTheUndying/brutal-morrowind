@@ -189,8 +189,8 @@ namespace MWRender
         bool useBrutalStaffSet() const override;
         void prewarmBloodDecals();
         void transferBloodDecalsToHead(DecapitationGeometry& target, bool bindSources = false);
-        void transferBloodDecalsToTorso(BisectionGeometry& target);
-        void transferBloodDecalsToLimbs(LimbSeveringGeometry& target);
+        void transferBloodDecalsToTorso(BisectionGeometry& target, bool bindSources = false);
+        void transferBloodDecalsToLimbs(LimbSeveringGeometry& target, bool bindSources = false);
         std::unique_ptr<GarmentCoverage> mGarmentCoverage;
         bool mGarmentCoveragePrepared = false, mGarmentWasRagdoll = false;
         double mGarmentRagdollAge = 0.;

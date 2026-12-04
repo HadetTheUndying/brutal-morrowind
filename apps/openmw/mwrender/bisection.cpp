@@ -1,6 +1,7 @@
 #include "bisection.hpp"
 
 #include <osg/BufferObject>
+#include <osg/ValueObject>
 #include <osgUtil/CullVisitor>
 
 namespace MWRender
@@ -75,6 +76,10 @@ namespace MWRender
         std::array<unsigned, 2> traversal{ ~0u, ~0u };
         std::vector<int> protectedSide;
         std::array<osg::Matrixf, 2> initialInverse;
+        int part = -1;
+        unsigned ordinal = 0;
+        std::string model;
+        std::uint64_t fingerprint = 0;
 
         int triangleSide(const std::array<unsigned, 3>& tri) const
         {
@@ -559,10 +564,29 @@ namespace MWRender
         return capLoops > 0 && capTriangles > 0;
     }
 
-    void BisectionGeometry::addDecal(osg::Drawable* drawable, const SceneUtil::SurfaceDecals::PatchData& patch)
+    void BisectionGeometry::bindDecalSource(osg::Drawable* drawable, int part, unsigned ordinal,
+        const std::string& model, std::uint64_t fingerprint)
     {
-        const auto found = std::find_if(sources.begin(), sources.end(),
-            [&](const auto& source) { return source->snapshot.sourceDrawable.get() == drawable; });
+        for (const auto& source : sources)
+            if (source->part < 0 && (source->snapshot.part < 0 || source->snapshot.part == part)
+                && source->snapshot.sourceDrawable.get() == drawable)
+            {
+                source->part = part;
+                source->ordinal = ordinal;
+                source->model = model;
+                source->fingerprint = fingerprint;
+                source->snapshot.sourceDrawable = nullptr;
+                break;
+            }
+    }
+
+    void BisectionGeometry::addDecal(int part, unsigned ordinal, const std::string& model, std::uint64_t fingerprint,
+        const SceneUtil::SurfaceDecals::PatchData& patch)
+    {
+        const auto found = std::find_if(sources.begin(), sources.end(), [&](const auto& source) {
+            return source->part == part && source->ordinal == ordinal && source->model == model
+                && source->fingerprint == fingerprint;
+        });
         if (found == sources.end() || patch.vertices.empty() || patch.vertices.size() % 3)
             return;
         const auto& source = *found;
@@ -591,6 +615,7 @@ namespace MWRender
                 auto surface = makeSurface(source, std::move(halves[side]), side, patch.stateSet, {}, true);
                 surface->setNodeMask(patch.mask);
                 surface->setName("Bisected NPC blood decal");
+                surface->setUserValue("shaderPrefix", std::string("blooddecal"));
                 decalTriangles += surface->vertices.size() / 3;
                 (side ? upper : lower)->addChild(surface);
                 surfaces.push_back(surface);

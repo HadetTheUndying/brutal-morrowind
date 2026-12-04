@@ -1770,7 +1770,8 @@ namespace MWPhysics
                 : attackType == ESM::Weapon::AT_Chop ? "chop" : "thrust";
             if (Settings::game().mNpcBloodDecals && bestPtr.getClass().isNpc())
                 if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(world->getAnimation(bestPtr)))
-                    npc->addBloodDecal(bestPoint, bestNormal, kind, charged, -1);
+                    if (npc->addBloodDecal(bestPoint, bestNormal, kind, charged, -1))
+                        MWBase::Environment::get().getLuaManager()->storeNpcBloodDecals(bestPtr, npc->getBloodDecalData());
             if (Settings::game().mBrutalWeaponBlood && !weapon.isEmpty() && attacker.getClass().isNpc())
                 if (auto* attackerNpc = dynamic_cast<MWRender::NpcAnimation*>(world->getAnimation(attacker)))
                 {

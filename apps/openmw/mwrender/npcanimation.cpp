@@ -4178,6 +4178,7 @@ namespace MWRender
                 for (std::size_t i = first; i < snapshots.size(); ++i)
                 {
                     auto& snapshot = snapshots[i];
+                    snapshot.part = part;
                     if (dynamic_cast<SceneUtil::RigGeometry*>(snapshot.sourceDrawable.get())) continue;
                     for (auto node = snapshot.sourcePath.rbegin(); node != snapshot.sourcePath.rend(); ++node)
                         if (const auto actual = liveBones((*node)->getName()))
@@ -4204,10 +4205,10 @@ namespace MWRender
                 Log(Debug::Warning) << "Procedural limb separation unavailable, stage " << mLimbSeveringFailure;
                 return false;
             }
-            transferBloodDecalsToLimbs(*prepared);
             for (const auto& region : prepared->regions) mResourceSystem->getSceneManager()->recreateShaders(region);
             for (const auto& cut : prepared->cuts)
                 for (const auto& cap : cut.caps) mResourceSystem->getSceneManager()->recreateShaders(cap);
+            transferBloodDecalsToLimbs(*prepared, true);
             prepared->prepareDrawBuffers();
             // Stage every attachment while hidden. Allocation or attachment
             // failure destroys only this candidate; the old visible state remains.
@@ -4414,6 +4415,7 @@ namespace MWRender
                     for (std::size_t i = first; i < snapshots.size(); ++i)
                     {
                         auto& snapshot = snapshots[i];
+                        snapshot.part = part;
                         if (dynamic_cast<SceneUtil::RigGeometry*>(snapshot.sourceDrawable.get())) continue;
                         const bool upper = std::any_of(snapshot.sourcePath.begin(), snapshot.sourcePath.end(),
                             [](const auto* node) { return Misc::StringUtils::ciEqual(node->getName(), "Bip01 Spine1"); });
@@ -4443,9 +4445,9 @@ namespace MWRender
                 Log(Debug::Warning) << "Procedural waist separation unavailable, stage " << mBisectionFailure;
                 return false;
             }
-            transferBloodDecalsToTorso(*prepared);
             mResourceSystem->getSceneManager()->recreateShaders(prepared->lower);
             mResourceSystem->getSceneManager()->recreateShaders(prepared->upper);
+            transferBloodDecalsToTorso(*prepared, true);
             prepared->prepareDrawBuffers();
             // Geometry, contours, materials, and both draw buffers are ready.
             // This is the only mutation of the actor's visible source graph.
@@ -4676,8 +4678,11 @@ namespace MWRender
                         || mPartslots[type]==MWWorld::InventoryStore::Slot_Helmet;
                     DecapitationGeometry::SnapshotVisitor visitor(snapshots,boneWorld,correction,wholeHeadPart,
                         mPartslots[type]==MWWorld::InventoryStore::Slot_Helmet);
+                    const std::size_t first = snapshots.size();
                     visitor.snapshot(mObjectParts[type]->getNode());
                     if(visitor.failed)return false;
+                    for (std::size_t si = first; si < snapshots.size(); ++si)
+                        snapshots[si].part = type;
                     snapshotParts.resize(snapshots.size(),type);
                     replaced[type] = true;
                 }
@@ -4857,6 +4862,7 @@ namespace MWRender
                     for (std::size_t si = firstSnap; si < snapshots.size(); ++si)
                     {
                         auto& snap = snapshots[si];
+                        snap.part = part;
                         auto* rig = dynamic_cast<SceneUtil::RigGeometry*>(snap.sourceDrawable.get());
                         if (!rig)
                             return false;
@@ -5017,14 +5023,13 @@ namespace MWRender
                 }
                 return false;
             }
-            if(!prewarmOnly)
-            {
-                transferBloodDecalsToHead(*prepared, true);
-            }
             mResourceSystem->getSceneManager()->recreateShaders(prepared->lower);
             mResourceSystem->getSceneManager()->recreateShaders(prepared->upper);
             if (!prewarmOnly)
+            {
+                transferBloodDecalsToHead(*prepared, true);
                 prepared->prepareDrawBuffers();
+            }
             if(prewarmOnly)
             {
                 if(auto* compile=mResourceSystem->getSceneManager()->getIncrementalCompileOperation())

@@ -498,12 +498,13 @@ namespace MWRender
             GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE | osg::StateAttribute::PROTECTED);
         state->setAttribute(new osg::ColorMask(true, true, true, false), flags);
         // Protected: inside the first-person depth-clearing bin this becomes a
-        // nested bin drawn right after the held weapon.
+        // nested bin drawn right after the held weapon or held severed part.
         state->setRenderBinDetails(1, "RenderBin",
-            wound ? osg::StateSet::OVERRIDE_RENDERBIN_DETAILS : osg::StateSet::PROTECTED_RENDERBIN_DETAILS);
+            wound ? osg::StateSet::OVERRIDE_PROTECTED_RENDERBIN_DETAILS : osg::StateSet::PROTECTED_RENDERBIN_DETAILS);
         state->addUniform(new osg::Uniform("bloodFade", fade), flags);
         state->addUniform(new osg::Uniform("bloodDry", dry), flags);
-        state->addUniform(new osg::Uniform("bloodFeather", surface == DecalSurface::Weapon), flags);
+        state->addUniform(
+            new osg::Uniform("bloodFeather", surface == DecalSurface::Weapon || surface == DecalSurface::Wound), flags);
         state->addUniform(new osg::Uniform("bloodScale", 1.f), flags);
         state->addUniform(new osg::Uniform("bloodVertexData", false), flags);
         mResourceSystem->getSceneManager()->setUpNormalsRTForStateSet(state, false);

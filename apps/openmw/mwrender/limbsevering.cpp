@@ -2,6 +2,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <osg/BufferObject>
+#include <osg/ValueObject>
 #include <osgUtil/CullVisitor>
 
 namespace MWRender
@@ -91,6 +92,10 @@ namespace MWRender
         std::vector<unsigned> targets, distal, owners;
         unsigned clippableCuts = ~0u;
         std::string rigidAnchor;
+        int part = -1;
+        unsigned ordinal = 0;
+        std::string model;
+        std::uint64_t fingerprint = 0;
 
         std::optional<osg::Matrixf> pose(std::string_view name, unsigned region) const
         {
@@ -892,10 +897,29 @@ namespace MWRender
         return true;
     }
 
-    void LimbSeveringGeometry::addDecal(osg::Drawable* drawable, const SceneUtil::SurfaceDecals::PatchData& patch)
+    void LimbSeveringGeometry::bindDecalSource(osg::Drawable* drawable, int part, unsigned ordinal,
+        const std::string& model, std::uint64_t fingerprint)
     {
-        const auto found = std::find_if(sources.begin(), sources.end(),
-            [&](const auto& source) { return source->snapshot.sourceDrawable.get() == drawable; });
+        for (const auto& source : sources)
+            if (source->part < 0 && (source->snapshot.part < 0 || source->snapshot.part == part)
+                && source->snapshot.sourceDrawable.get() == drawable)
+            {
+                source->part = part;
+                source->ordinal = ordinal;
+                source->model = model;
+                source->fingerprint = fingerprint;
+                source->snapshot.sourceDrawable = nullptr;
+                break;
+            }
+    }
+
+    void LimbSeveringGeometry::addDecal(int part, unsigned ordinal, const std::string& model,
+        std::uint64_t fingerprint, const SceneUtil::SurfaceDecals::PatchData& patch)
+    {
+        const auto found = std::find_if(sources.begin(), sources.end(), [&](const auto& source) {
+            return source->part == part && source->ordinal == ordinal && source->model == model
+                && source->fingerprint == fingerprint;
+        });
         if (found == sources.end() || patch.vertices.empty() || patch.vertices.size() % 3) return;
         const auto& source = *found;
         osg::ref_ptr<osg::Vec3Array> positions = new osg::Vec3Array(patch.vertices.size()),
@@ -919,6 +943,7 @@ namespace MWRender
                 auto surface = makeSurface(source, std::move(pieces[region]), region, patch.stateSet, {}, true);
                 surface->setNodeMask(patch.mask);
                 surface->setName("Severed limb NPC blood decal");
+                surface->setUserValue("shaderPrefix", std::string("blooddecal"));
                 decalTriangles += surface->vertices.size() / 3;
                 regions[region]->addChild(surface);
                 surfaces.push_back(surface);
