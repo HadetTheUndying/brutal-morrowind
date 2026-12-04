@@ -184,6 +184,8 @@ namespace ESM
             mMissingACDT = false;
             esm.getHNOT(mMissingACDT, "NOAC");
         }
+        mBrutalFleeUntil = 0.0;
+        esm.getHNOT(mBrutalFleeUntil, "BFLE");
     }
 
     void CreatureStats::save(ESMWriter& esm) const
@@ -278,6 +280,8 @@ namespace ESM
         }
         if (mMissingACDT)
             esm.writeHNT("NOAC", mMissingACDT);
+        if (mBrutalFleeUntil > 0.0)
+            esm.writeHNT("BFLE", mBrutalFleeUntil);
     }
 
     void CreatureStats::blank()
@@ -295,6 +299,7 @@ namespace ESM
         mAlarmed = false;
         mAdrenalineArrestCombat = false;
         mAdrenalineEffectActive = false;
+        mBrutalFleeUntil = 0.0;
         mAttacked = false;
         mKnockdown = false;
         mKnockdownOneFrame = false;

@@ -547,6 +547,7 @@ namespace MWMechanics
         state.mAlarmed = mAlarmed;
         state.mAdrenalineArrestCombat = mBrutalAdrenalineArrestCombat;
         state.mAdrenalineEffectActive = mBrutalAdrenalineEffectActive;
+        state.mBrutalFleeUntil = mBrutalFleeUntil;
         state.mAttacked = mAttacked;
         // TODO: rewrite. does this really need 3 separate bools?
         state.mKnockdown = mKnockdown;
@@ -685,6 +686,9 @@ namespace MWMechanics
         mAlarmed = state.mAlarmed;
         mBrutalAdrenalineArrestCombat = state.mAdrenalineArrestCombat;
         mBrutalAdrenalineEffectActive = state.mAdrenalineEffectActive;
+        // The simulation clock is restored by LUAM/LUAW. Keep the saved deadline
+        // rather than restarting the flight or rebasing against the old scene.
+        mBrutalFleeUntil = state.mBrutalFleeUntil;
         // TODO: rewrite. does this really need 3 separate bools?
         mKnockdown = state.mKnockdown;
         mKnockdownOneFrame = state.mKnockdownOneFrame;

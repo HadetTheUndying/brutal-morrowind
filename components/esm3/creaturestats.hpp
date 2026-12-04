@@ -76,6 +76,7 @@ namespace ESM
         bool mAlarmed;
         bool mAdrenalineArrestCombat = false;
         bool mAdrenalineEffectActive = false;
+        double mBrutalFleeUntil = 0.0; // Deadline on the saved simulation clock (LUAM/LUAW).
         bool mAttacked;
         bool mKnockdown;
         bool mKnockdownOneFrame;
