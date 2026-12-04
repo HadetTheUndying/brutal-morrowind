@@ -104,7 +104,7 @@ local function choosePropTarget(direction)
             local toEye = center - eyePos
             local eyeDist = toEye:length()
             if flatDist <= C.reach + 15 and eyeDist > 1 and eyeDist <= C.reach + 35
-                and offset.z >= -25 and offset.z <= 155 then
+                and offset.z >= -35 and offset.z <= 155 then
                 local aimDot = (toEye / eyeDist):dot(aimForward)
                 local aimed = aimDot >= 0.80
                 local floorKick = not aimed and flatDist > 1 and flatDist < footDist
@@ -202,6 +202,7 @@ local function tryKick()
     -- Dark Messiah has two kick heights: medium, and low when the view is pitched down.
     if kickGroup=='brutal_kick1h' and camera.getPitch() >= C.lowKickPitch
         and animation.hasGroup(self,'brutal_kick1h_low') then kickGroup='brutal_kick1h_low' end
+    if kickGroup=='brutal_kick1h_low' and C.lowWindup then windup = C.lowWindup end
     if animation.hasGroup(self, kickGroup) then
         activeKick, activeKickSpeed = kickGroup, 1 / kickTimeScale()
         I.AnimationController.playBlendedAnimation(kickGroup, {

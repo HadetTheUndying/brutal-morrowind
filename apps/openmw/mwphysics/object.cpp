@@ -88,8 +88,10 @@ namespace MWPhysics
         body->setInterpolationWorldTransform(transform);
         body->setUserPointer(this);
         body->setFriction(0.7f);
+        body->setRollingFriction(0.15f);
+        body->setSpinningFriction(0.4f);
         body->setRestitution(0.2f);
-        body->setDamping(0.05f, 0.15f);
+        body->setDamping(0.05f, 0.35f);
         body->setSleepingThresholds(1.f, 0.1f);
         body->setCcdMotionThreshold(1.f);
         body->setCcdSweptSphereRadius(std::max(btScalar(0.25), extent[extent.minAxis()] * 0.5f));
@@ -148,8 +150,10 @@ namespace MWPhysics
         body->setInterpolationAngularVelocity(angular);
         body->setUserPointer(this);
         body->setFriction(.7f);
+        body->setRollingFriction(.15f);
+        body->setSpinningFriction(.4f);
         body->setRestitution(0.f);
-        body->setDamping(.05f, .15f);
+        body->setDamping(.05f, .35f);
         body->setSleepingThresholds(1.f, .1f);
         const auto halfExtent = (maximum - minimum) * .5f;
         const float inscribedRadius = std::max(.01f, float(halfExtent[halfExtent.minAxis()]));
@@ -249,8 +253,10 @@ namespace MWPhysics
         body->setInterpolationWorldTransform(transform);
         body->setUserPointer(this);
         body->setFriction(.7f);
+        body->setRollingFriction(.15f);
+        body->setSpinningFriction(.4f);
         body->setRestitution(.1f);
-        body->setDamping(.05f, .15f);
+        body->setDamping(.05f, .35f);
         body->setSleepingThresholds(1.f, .1f);
         const float inscribedRadius = std::max(.5f, float(halfExtent[halfExtent.minAxis()]));
         body->setCcdMotionThreshold(std::max(1.f, inscribedRadius));
@@ -299,7 +305,26 @@ namespace MWPhysics
             mDynamicMass = mass;
         }
         body->activate(true);
-        body->applyCentralImpulse(Misc::Convert::toBullet(impulse));
+        const btVector3 btImpulse = Misc::Convert::toBullet(impulse);
+        body->applyCentralImpulse(btImpulse);
+        const btVector3 deltaV = btImpulse * body->getInvMass();
+        const btVector3 horiz(deltaV.x(), deltaV.y(), 0.f);
+        const btScalar horizSpeed = horiz.length();
+        if (horizSpeed >= 120.f)
+        {
+            const btVector3 fwd = horiz / horizSpeed;
+            const btVector3 right(fwd.y(), -fwd.x(), 0.f);
+            const btScalar scale = std::min(btScalar(1), horizSpeed / btScalar(320));
+            const btVector3 pos = body->getWorldTransform().getOrigin();
+            const btScalar yawSign = (std::fmod(std::abs(pos.x() + pos.y()), 2.f) >= 1.f) ? btScalar(1) : btScalar(-1);
+            btVector3 omega = body->getAngularVelocity()
+                + right * (btScalar(3.8) * scale)
+                + btVector3(0.f, 0.f, yawSign * btScalar(1.2) * scale);
+            constexpr btScalar maxKickSpin = 10.f;
+            if (omega.length2() > maxKickSpin * maxKickSpin)
+                omega = omega.normalized() * maxKickSpin;
+            body->setAngularVelocity(omega);
+        }
         btVector3 velocity = body->getLinearVelocity();
         if (velocity.length2() > 2000.f * 2000.f)
             body->setLinearVelocity(velocity.normalized() * 2000.f);

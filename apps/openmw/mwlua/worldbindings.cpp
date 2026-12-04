@@ -638,6 +638,7 @@ namespace MWLua
             state["ignoredGripPairs"] = data[3].z();
             state["worldContacts"] = data[4].x();
             state["ragdollContacts"] = data[4].y();
+            state["mass"] = data[4].z();
             // Actual scene-graph pose, distinct from authoritative item.position
             // and Bullet COM; scripts may read this every rendered frame.
             if (const auto* root = ptr.getRefData().getBaseNode())

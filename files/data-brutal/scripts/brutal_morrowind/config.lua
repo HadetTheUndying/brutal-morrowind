@@ -18,7 +18,11 @@ return {
     slideMinTripDistance = 95, -- horizontal glide distance required before tripping (blocks point-blank cheese)
     slideMinTripBlend = 0.65, -- minimum slide lowering blend required for knockdown contact
     cooldown = 0.95,
-    windup = 0.375,
+    -- Dark Messiah kick impact event 2117 fires at 0.333s (medium) and 0.250s (low,
+    -- sweeping the floor at 0.292-0.333s). Trigger slightly ahead of visual boot
+    -- contact to absorb Lua/physics frame latency so targets launch right on impact.
+    windup = 0.27,
+    lowWindup = 0.28,
     -- mm_player_minangle_to_medium_kick: looking down this far plays the low kick.
     lowKickPitch = math.rad(50),
     healthDamage = 6,

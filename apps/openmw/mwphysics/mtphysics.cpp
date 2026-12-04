@@ -883,6 +883,9 @@ namespace MWPhysics
             body->setInterpolationLinearVelocity(btVector3(0, 0, 0));
             body->setAngularVelocity(btVector3(0, 0, 0));
             body->setInterpolationAngularVelocity(btVector3(0, 0, 0));
+            body->clearForces();
+            body->setDeactivationTime(btScalar(0));
+            body->setActivationState(ISLAND_SLEEPING);
         }
     }
 
@@ -1882,7 +1885,7 @@ namespace MWPhysics
         return { Misc::Convert::toOsg(body->getWorldTransform().getOrigin()),
             Misc::Convert::toOsg(body->getLinearVelocity()), Misc::Convert::toOsg(body->getAngularVelocity()),
             osg::Vec3f(body->isActive() ? 1.f : 0.f, contacts, ignored),
-            osg::Vec3f(worldContacts, ragdollContacts, 0.f) };
+            osg::Vec3f(worldContacts, ragdollContacts, object->getDynamicMass()) };
     }
 
     void PhysicsTaskScheduler::changeRagdollVelocities(const std::vector<std::pair<btRigidBody*, btVector3>>& changes)

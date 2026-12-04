@@ -38,12 +38,18 @@ return {
         if flatDist > C.reach + 35 or delta.z < -40 or delta.z > 175 then return end
         local direction = util.vector3(data.direction.x, data.direction.y, 0)
         if direction:length() < 0.1 then return end
-        -- Morrowind weight is converted to a tuned gameplay mass, not claimed SI data.
+        -- Reuse an existing body's mass: released equipment has a lighter proxy
+        -- than an ordinary prop, and a kick must not replace its mass/inertia.
         local record = item.type.record(item)
-        local mass = math.max(0.25, math.min(50, (record.weight or 1) * 0.5))
-        local rootMass = math.sqrt(mass)
-        local velocity = direction:normalize() * math.max(120, math.min(680, 360 / rootMass))
-            + util.vector3(0, 0, math.max(45, math.min(180, 100 / rootMass)))
+        local weight = math.max(0, record.weight or 1)
+        local state = world.getReleasedEquipmentState(item)
+        local mass = state and state.mass
+        if not mass or mass <= 0 then mass = math.max(0.25, math.min(50, weight * 0.5)) end
+        -- Give equipment enough lift to clear floor friction. Response follows
+        -- inventory weight consistently for loose and released copies of an item.
+        local speed = math.max(220, math.min(650, 500 / math.sqrt(1 + weight / 12)))
+        local velocity = direction:normalize() * speed
+            + util.vector3(0, 0, math.max(95, math.min(180, speed * 0.36)))
         world.applyObjectImpulse(item, velocity * mass, mass)
     end, BrutalGrabRequest = function(data)
         if not S.get('enabled') or not S.get('objectGrabEnabled') then return end
