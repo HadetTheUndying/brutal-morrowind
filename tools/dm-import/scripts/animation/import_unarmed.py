@@ -3,12 +3,14 @@
 
 Uses the anatomical bare-hand solver (`ObjectGrabImporter`) so both hands keep
 Dark Messiah's open/relaxed finger poses instead of clenched sword grips:
-- `idle` / `idlesneak` from `first_animations_basic/@idle01`
+- `idle` / `idlesneak` from `player_animations/@idle_leftfoot` (Dark Messiah's
+  actual local-player unarmed idle with open relaxed hands beside the thighs,
+  retargeted using `player_basic`'s bind frame and eye-aligned to
+  `first_animations_basic`'s `SK_Camera_Eyes` origin)
 - `brutal_sprint` from `first_animations_basic/@Megasprint`
 - `walk*`, `run*`, `sneak*` by transferring eye-relative wrist deltas from
-  `player_animations/a_Walk*` and `a_Run*` onto the calibrated `@idle01` base
-  pose via exact two-bone arm IK (Dark Messiah's `first_animations_basic.mdl`
-  has no unarmed walk/run/crouch sequences of its own).
+  `player_animations/a_Walk*` and `a_Run*` onto the calibrated `@idle_leftfoot`
+  base pose via exact two-bone arm IK.
 """
 import argparse
 import hashlib
@@ -18,13 +20,15 @@ from pathlib import Path
 import numpy as np
 
 from import_object_grab import ObjectGrabImporter
-from import_viewmodel import BASIS, FPS, Viewmodel
+from import_viewmodel import BASIS, FPS, Viewmodel, to4
+from retarget_anatomical_arm import calibrate_arm_frames
 from retarget_kf import matrix_quat, norm, quat_matrix
 
 
 FIRST_MODEL = 'first_animations_basic'
 BODY_MODEL = 'player_animations'
-BODY_REF_CLIP = '@idle_middle'
+BODY_IDLE_CLIP = '@idle_leftfoot'
+BODY_REF_CLIP = '@idle_leftfoot'
 
 # (output_group, player_animations_clip, max_gain)
 LOCOMOTION_SPECS = (
@@ -94,6 +98,48 @@ def with_relaxed_fingers(dm_world, ref_dm):
             ):
                 out[name] = xf @ mat
     return out
+
+
+def body_arm_calibration(vm):
+    """Calibrate anatomical arm frames from player_basic's bind skeleton."""
+    bones = vm.dm_bones('player_basic')
+    source_rest = {}
+    for bone in bones:
+        local = to4(quat_matrix(bone.quat), np.asarray(bone.position, float))
+        source_rest[bone.name] = (
+            source_rest[bones[bone.parent_id].name] @ local if bone.parent_id >= 0 else local
+        )
+    return calibrate_arm_frames(
+        source_rest, vm.fk({}), {name: vm.local(name) for name in vm.nodes}
+    )
+
+
+def sample_body_loop(vm, clip, first_eye, body_cal):
+    """Sample one complete looping clip from player_animations in eye-aligned viewmodel space."""
+    natural = vm.duration(BODY_MODEL, clip)
+    frames = max(2, round(natural * FPS) + 1)
+    times = np.linspace(0., natural, frames)
+    roll_state = {}
+    poses = []
+    saved_cal = vm.reference_arm_calibration
+    vm.reference_arm_calibration = body_cal
+    try:
+        for t in times:
+            dm_raw = vm.dm_world(BODY_MODEL, clip, float(t))
+            shift = first_eye - dm_raw['SK_Camera_Eyes'][:3, 3]
+            dm = {}
+            for name, mat in dm_raw.items():
+                shifted = mat.copy()
+                shifted[:3, 3] += shift
+                dm[name] = shifted
+            poses.append(vm.pose_from_dm(dm, roll_state))
+    finally:
+        vm.reference_arm_calibration = saved_cal
+    poses[-1] = {n: (R.copy(), t.copy()) for n, (R, t) in poses[0].items()}
+    fade = vm.sequence_fade(BODY_MODEL, clip)
+    if fade <= 0.:
+        fade = 0.2
+    return times, poses, natural, fade
 
 
 def sample_first_loop(vm, clip, relaxed_ref=None):
@@ -256,12 +302,14 @@ def main():
 
     groups = {}
 
+    first_eye = vm.dm_world(FIRST_MODEL, '@anm_reference', 0.)['SK_Camera_Eyes'][:3, 3]
+    body_cal = body_arm_calibration(vm)
     ref_dm = vm.dm_world(BODY_MODEL, BODY_REF_CLIP, 0.)
 
-    idle_times, idle_poses, idle_dur, idle_fade = sample_first_loop(vm, '@idle01', relaxed_ref=ref_dm)
-    groups['idle'] = emit_loop(vm, folder, 'idle', FIRST_MODEL, '@idle01',
+    idle_times, idle_poses, idle_dur, idle_fade = sample_body_loop(vm, BODY_IDLE_CLIP, first_eye, body_cal)
+    groups['idle'] = emit_loop(vm, folder, 'idle', BODY_MODEL, BODY_IDLE_CLIP,
                                idle_times, idle_poses, idle_dur, idle_fade)
-    groups['idlesneak'] = emit_loop(vm, folder, 'idlesneak', FIRST_MODEL, '@idle01',
+    groups['idlesneak'] = emit_loop(vm, folder, 'idlesneak', BODY_MODEL, BODY_IDLE_CLIP,
                                     idle_times, idle_poses, idle_dur, idle_fade)
 
     sprint_times, sprint_poses, sprint_dur, sprint_fade = sample_first_loop(vm, '@Megasprint', relaxed_ref=ref_dm)

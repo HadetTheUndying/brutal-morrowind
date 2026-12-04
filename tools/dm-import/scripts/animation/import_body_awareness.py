@@ -226,7 +226,7 @@ def main():
     partial = a.output/'body-camera-contract.json.part'
     partial.write_text(contract)
     partial.replace(a.output/'body-camera-contract.json')
-    imp.loop(out, 'idle', '@idle_middle')
+    imp.loop(out, 'idle', imp.armed_idle)
     imp.loop(out, 'idle1h', '@Combat_Idle', 'anm_sword_noshield_idle')
     imp.loop(out, 'idlesneak', '@Crouch_Idle')
     imp.loop(out, 'idleswim', '@Player_swim_idle')

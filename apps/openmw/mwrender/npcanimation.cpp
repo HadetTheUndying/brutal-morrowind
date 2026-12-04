@@ -2168,6 +2168,7 @@ namespace MWRender
         mBodyEyeStandingTime = 0.f;
         mBodyEyeBlendTime = -1.f;
         mBodyEyeReferenceValid = false;
+        mBodyEyeStandingSettled = false;
         mBodyEyePassive = true;
         mBodyEyeLive = false;
     }
@@ -2228,12 +2229,28 @@ namespace MWRender
         // pose is held rather than added a second time. Crossbows use the vanilla arm rig
         // without a camera carrier, so let kicks follow the visible body's authored lean.
         const bool crossbowBodyKick = useStableCrossbowCamera();
-        const auto passive = [crossbowBodyKick](std::string_view group) {
+        const auto isBodyEquipOrUnequip = [this](std::string_view group) {
+            if (group.empty())
+                return false;
+            const float t = mBodyAwarenessAnimation->getCurrentTime(group);
+            if (t < 0.f)
+                return false;
+            const float eqStart = mBodyAwarenessAnimation->getTextKeyTime(group, "equip start");
+            const float eqStop = mBodyAwarenessAnimation->getTextKeyTime(group, "equip stop");
+            if (eqStart >= 0.f && eqStop >= eqStart && t >= eqStart && t <= eqStop)
+                return true;
+            const float unStart = mBodyAwarenessAnimation->getTextKeyTime(group, "unequip start");
+            const float unStop = mBodyAwarenessAnimation->getTextKeyTime(group, "unequip stop");
+            return unStart >= 0.f && unStop >= unStart && t >= unStart && t <= unStop;
+        };
+        const auto passive = [crossbowBodyKick, &isBodyEquipOrUnequip](std::string_view group) {
             if (group.empty())
                 return true;
             for (std::string_view prefix : { "idle", "walk", "run", "sneak", "brutal_sprint", "jump", "turn", "swim" })
                 if (group.starts_with(prefix))
                     return true;
+            if (isBodyEquipOrUnequip(group))
+                return true;
             if (crossbowBodyKick && group.starts_with("brutal_kick"))
                 return true;
             return false;
@@ -2257,6 +2274,7 @@ namespace MWRender
                 mBodyEyePassive = mBodyEyeLive = false;
             }
             mBodyEyeStandingTime = 0.f;
+            mBodyEyeStandingSettled = false;
             if (mBodyEyeBlendTime >= 0.f)
             {
                 mBodyEyeBlendTime += duration;
@@ -2278,16 +2296,39 @@ namespace MWRender
         // The reference is the settled standing pose of whatever the player holds, so
         // standing still keeps exactly the authored eye. A stance change must settle
         // for longer than any crouch blend before it may become the new reference.
-        const bool standing = isPassive && lower.starts_with("idle") && !lower.starts_with("idlesneak")
-            && !lower.starts_with("idleswim") && !stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
+        bool lowerIsStandingIdle = lower.starts_with("idle") && !lower.starts_with("idlesneak")
+            && !lower.starts_with("idleswim");
+        if (!lowerIsStandingIdle && isBodyEquipOrUnequip(lower))
+        {
+            lowerIsStandingIdle = true;
+            for (const auto& [group, state] : mBodyAwarenessAnimation->mStates)
+                if (state.blendMaskContains(BoneGroup_LowerBody) && group != lower
+                    && (!group.starts_with("idle") || group.starts_with("idlesneak")
+                        || group.starts_with("idleswim")))
+                {
+                    lowerIsStandingIdle = false;
+                    break;
+                }
+        }
+        const bool standing = isPassive && lowerIsStandingIdle
+            && !stats.getStance(MWMechanics::CreatureStats::Stance_Sneak)
             && MWBase::Environment::get().getWorld()->isOnGround(mPtr);
         mBodyEyeStandingTime = standing ? mBodyEyeStandingTime + duration : 0.f;
+        if (!standing)
+            mBodyEyeStandingSettled = false;
         if (mBodyEyeStandingTime > .6f)
         {
-            if (!mBodyEyeReferenceValid)
+            if (!mBodyEyeReferenceValid || mBodyEyeStandingSettled)
+            {
                 mBodyEyeReference = local;
+                mBodyEyeStandingSettled = true;
+            }
             else
+            {
                 mBodyEyeReference += (local - mBodyEyeReference) * (1.f - std::exp(-duration / .3f));
+                if ((local - mBodyEyeReference).length2() < 0.05f * 0.05f)
+                    mBodyEyeStandingSettled = true;
+            }
             mBodyEyeReferenceValid = true;
         }
         if (!mBodyEyeReferenceValid)
@@ -2313,7 +2354,7 @@ namespace MWRender
                 mBodyEyeBlendTime = -1.f;
         }
         mBodyEyeOutput = target;
-        mBodyEyeLive = isPassive && mBodyEyeBlendTime < 0.f;
+        mBodyEyeLive = isPassive && mBodyEyeBlendTime < 0.f && !(standing && mBodyEyeStandingSettled);
     }
 
     void NpcAnimation::syncBodyAwareness(float duration)
@@ -3356,10 +3397,15 @@ namespace MWRender
 
         if (drawState == MWMechanics::DrawState::Nothing)
         {
-            // Dark Messiah FirstturnPitch = 0.4 keeps unarmed arms low and aligned
-            // beside the body/legs when looking down (even at 80-85 deg) instead of
-            // projecting forward above the crosshair.
-            return 0.4f;
+            // Dark Messiah FirstturnPitchIdle = 0 keeps unarmed hands hanging
+            // naturally beside the torso/thighs (matching player_animations/@idle_leftfoot)
+            // when looking down or up. Unarmed sprint (@Megasprint) and weapon
+            // sheath/draw transitions use FirstturnPitch = 0.4.
+            if (right.starts_with("brutal_sprint") || left.starts_with("brutal_sprint")
+                || torso.starts_with("brutal_sprint") || isEquipOrUnequip(right)
+                || isEquipOrUnequip(left) || isEquipOrUnequip(torso))
+                return 0.4f;
+            return 0.f;
         }
 
         if (mPtr.getClass().hasInventoryStore(mPtr))

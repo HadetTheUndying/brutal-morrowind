@@ -379,6 +379,7 @@ namespace MWRender
         float mBodyEyeBlendTime = -1.f;
         float mBodyEyeWeight = 1.f;
         bool mBodyEyeReferenceValid = false;
+        bool mBodyEyeStandingSettled = false;
         bool mBodyEyePassive = true;
         bool mBodyEyeLive = false;
         void resetBodyEyeFollow();
