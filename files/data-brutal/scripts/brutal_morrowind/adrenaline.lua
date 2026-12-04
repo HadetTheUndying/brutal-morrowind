@@ -10,52 +10,56 @@ local I=require('openmw.interfaces')
 local hud=require('scripts.brutal_morrowind.adrenaline_ui')
 local fx=require('scripts.brutal_morrowind.adrenaline_fx')
 local settings=require('scripts.brutal_morrowind.settings')
-local CAPACITY,MULTIPLIER,MIN_STRENGTH=100,1,.8
-local PERFECT_BLOCK_CLASSIC_GAIN=100*2/15
--- Environmental kick-over-ledge ragdoll bonus (a third of the gauge).
-local BONUS_SHARE=1/3
--- Calibrated M2 Risk & Aggression profile (validated via Monte Carlo against real ESM encounters).
-local AGGR_MIN_DAMAGE,AGGR_HEALTH_FRACTION=120,.85
-local CLASSIC_MIN_DAMAGE,CLASSIC_HEALTH_FRACTION=60,2/3
-local STYLE_FAST,STYLE_NORMAL,STYLE_CHARGED,STYLE_RISKY=.55,.85,1.05,1.30
-local TEMPO_BASE,TEMPO_MAX=.72,1.15
-local TEMPO_STEP_FAST,TEMPO_STEP_HEAVY=.03,.10
-local TEMPO_WINDOW,TEMPO_DECAY_RATE,TEMPO_HIT_DROP=3.2,.25,.15
-local MULTI_ENEMY_BONUS,MULTI_ENEMY_CAP=.06,.12
-local STRONG_FOE_BONUS,LOW_HP_BONUS,COMBINED_MULT_CAP=.12,.12,1.40
-local CLINCH_IMMEDIATE,CLINCH_RIPOSTE,CLINCH_RIPOSTE_WINDOW=4,14,2.4
-local CLINCH_DR={1,.5,0}
-local CLINCH_DR_RESET,CLINCH_LOSS_PENALTY=45,15
-local PBLOCK_IMMEDIATE,PBLOCK_RIPOSTE,PBLOCK_RIPOSTE_WINDOW=2.5,6.5,2.2
-local PBLOCK_DR={1,.5,.25,0}
-local PBLOCK_DR_RESET=25
--- DM's base charge is 20 points: its 1-point loss every 20 simulation seconds
--- becomes 5 points on this percent gauge in combat. Outside combat, after a brief
--- grace period, the gauge drains much faster so charges stay inside one encounter.
--- In Risk & Aggression mode, disengaging without landing hits triggers lull decay.
-local DECAY_INTERVAL,DECAY_AMOUNT=20,5
-local OUT_OF_COMBAT_GRACE,OUT_OF_COMBAT_INTERVAL=5,1
-local LULL_GRACE,LULL_DECAY_RATE=4.0,4.5
-local ACTION_PAUSE_CAP=20.0
-local DMG_PEN_PER_PCT,DMG_PEN_CAP=.35,16
-local HEAL_PEN_PER_PCT,HEAL_LOCKOUT_DURATION=.50,2.5
-local HEAL_LOCKOUT_THRESHOLD,HEAL_WINDOW_DECAY=3.0,2.0
--- Weak targets (critters or enemies far below the player's level/health) fill less adrenaline.
-local WEAK_HEALTH_FLOOR,WEAK_HEALTH_SHARE=40,.6
-local WEAK_LEVEL_GRACE,WEAK_LEVEL_STEP,WEAK_MIN_FACTOR=3,.10,.15
--- Keep the reference duration/factor, but start on the exact lethal receipt.
--- The user requested removing the late .2-second pause so the cut is readable.
-local SLOW_DELAY,SLOW_DURATION,SLOW_FACTOR=0,2,.1
+local C={
+    CAPACITY=100,MULTIPLIER=1,MIN_STRENGTH=.8,
+    PERFECT_BLOCK_CLASSIC_GAIN=100*2/15,
+    -- Environmental kick-over-ledge ragdoll bonus (a third of the gauge).
+    BONUS_SHARE=1/3,
+    -- Calibrated M2 Risk & Aggression profile (validated via Monte Carlo against real ESM encounters).
+    AGGR_MIN_DAMAGE=120,AGGR_HEALTH_FRACTION=.85,
+    CLASSIC_MIN_DAMAGE=60,CLASSIC_HEALTH_FRACTION=2/3,
+    STYLE_FAST=.55,STYLE_NORMAL=.85,STYLE_CHARGED=1.05,STYLE_RISKY=1.30,
+    TEMPO_BASE=.72,TEMPO_MAX=1.15,
+    TEMPO_STEP_FAST=.03,TEMPO_STEP_HEAVY=.10,
+    TEMPO_WINDOW=3.2,TEMPO_DECAY_RATE=.25,TEMPO_HIT_DROP=.15,
+    MULTI_ENEMY_BONUS=.06,MULTI_ENEMY_CAP=.12,
+    STRONG_FOE_BONUS=.12,LOW_HP_BONUS=.12,COMBINED_MULT_CAP=1.40,
+    CLINCH_IMMEDIATE=4,CLINCH_RIPOSTE=14,CLINCH_RIPOSTE_WINDOW=2.4,
+    CLINCH_DR={1,.5,0},
+    CLINCH_DR_RESET=45,CLINCH_LOSS_PENALTY=15,
+    PBLOCK_IMMEDIATE=2.5,PBLOCK_RIPOSTE=6.5,PBLOCK_RIPOSTE_WINDOW=2.2,
+    PBLOCK_DR={1,.5,.25,0},
+    PBLOCK_DR_RESET=25,
+    -- DM's base charge is 20 points: its 1-point loss every 20 simulation seconds
+    -- becomes 5 points on this percent gauge in combat. Outside combat, after a brief
+    -- grace period, the gauge drains much faster so charges stay inside one encounter.
+    -- In Risk & Aggression mode, disengaging without landing hits triggers lull decay.
+    DECAY_INTERVAL=20,DECAY_AMOUNT=5,
+    OUT_OF_COMBAT_GRACE=5,OUT_OF_COMBAT_INTERVAL=1,
+    LULL_GRACE=4.0,LULL_DECAY_RATE=4.5,
+    ACTION_PAUSE_CAP=20.0,
+    DMG_PEN_PER_PCT=.35,DMG_PEN_CAP=16,
+    HEAL_PEN_PER_PCT=.50,HEAL_LOCKOUT_DURATION=2.5,
+    HEAL_LOCKOUT_THRESHOLD=3.0,HEAL_WINDOW_DECAY=2.0,
+    -- Weak targets (critters or enemies far below the player's level/health) fill less adrenaline.
+    WEAK_HEALTH_FLOOR=40,WEAK_HEALTH_SHARE=.6,
+    WEAK_LEVEL_GRACE=3,WEAK_LEVEL_STEP=.10,WEAK_MIN_FACTOR=.15,
+    -- Keep the reference duration/factor, but start on the exact lethal receipt.
+    -- The user requested removing the late .2-second pause so the cut is readable.
+    SLOW_DELAY=0,SLOW_DURATION=2,SLOW_FACTOR=.1,
+}
+local S={
+    decayElapsed=0,outOfCombatElapsed=0,actionPauseElapsed=0,
+    tempo=C.TEMPO_BASE,
+    lastHitLandedAt=-1e9,healLockoutUntil=-1e9,clinchLossIgnoreUntil=-1e9,
+    recentHealedPct=0,
+    wasInCombat=false,
+    prevEffectiveHealth=nil,
+    prevActiveHealed=nil,
+    dmgLossTotal=0,healLossTotal=0,clinchLossTotal=0,lullLossTotal=0,
+}
 local meter,serial,gains,spent=0,0,0,0
-local decayElapsed,outOfCombatElapsed,actionPauseElapsed=0,0,0
-local tempo=TEMPO_BASE
-local lastHitLandedAt,healLockoutUntil,clinchLossIgnoreUntil=-1e9,-1e9,-1e9
-local recentHealedPct=0
-local wasInCombat=false
-local prevEffectiveHealth=nil
-local prevActiveHealed=nil
 local targetHistory,targetOrder={},{}
-local dmgLossTotal,healLossTotal,clinchLossTotal,lullLossTotal=0,0,0,0
 local slowAttackId
 local slowActive,slowStarted,slowEnded=false,0,0
 local reservation,reservedWeapon=nil,nil
@@ -137,13 +141,13 @@ local function getTargetEntry(target,now,create)
     return entry
 end
 local function clearTransientCombatState()
-    tempo=TEMPO_BASE
-    lastHitLandedAt,healLockoutUntil,clinchLossIgnoreUntil=-1e9,-1e9,-1e9
-    recentHealedPct=0
-    actionPauseElapsed=0
-    wasInCombat=false
-    prevEffectiveHealth=nil
-    prevActiveHealed=nil
+    S.tempo=C.TEMPO_BASE
+    S.lastHitLandedAt,S.healLockoutUntil,S.clinchLossIgnoreUntil=-1e9,-1e9,-1e9
+    S.recentHealedPct=0
+    S.actionPauseElapsed=0
+    S.wasInCombat=false
+    S.prevEffectiveHealth=nil
+    S.prevActiveHealed=nil
     targetHistory,targetOrder={},{}
 end
 local function weakTargetFactor(target,targetMaxHealth)
@@ -155,8 +159,8 @@ local function weakTargetFactor(target,targetMaxHealth)
     end
     local healthFactor=1
     if type(maxHealth)=='number' and maxHealth>0 then
-        local refHealth=math.max(WEAK_HEALTH_FLOOR,
-            (type(playerHealth)=='number' and playerHealth>0 and playerHealth or 0)*WEAK_HEALTH_SHARE)
+        local refHealth=math.max(C.WEAK_HEALTH_FLOOR,
+            (type(playerHealth)=='number' and playerHealth>0 and playerHealth or 0)*C.WEAK_HEALTH_SHARE)
         if maxHealth<refHealth then healthFactor=maxHealth/refHealth end
     end
     local levelFactor=1
@@ -164,11 +168,11 @@ local function weakTargetFactor(target,targetMaxHealth)
         local playerLevel=types.Actor.stats.level(self).current
         local targetLevel=types.Actor.stats.level(target).current
         if type(playerLevel)=='number' and type(targetLevel)=='number' then
-            local gap=playerLevel-targetLevel-WEAK_LEVEL_GRACE
-            if gap>0 then levelFactor=1-gap*WEAK_LEVEL_STEP end
+            local gap=playerLevel-targetLevel-C.WEAK_LEVEL_GRACE
+            if gap>0 then levelFactor=1-gap*C.WEAK_LEVEL_STEP end
         end
     end
-    return math.max(WEAK_MIN_FACTOR,math.min(1,healthFactor,levelFactor))
+    return math.max(C.WEAK_MIN_FACTOR,math.min(1,healthFactor,levelFactor))
 end
 local available=pcall(function()
     arm=types.Actor.armPowerStrike
@@ -202,7 +206,7 @@ local function visible()
         and types.Player.getControlSwitch(self,types.Player.CONTROL_SWITCH.Fighting)
 end
 local function syncArrestEffect(show)
-    local active=show and (meter>=CAPACITY or fx.isVisible() or slowAttackId~=nil)
+    local active=show and (meter>=C.CAPACITY or fx.isVisible() or slowAttackId~=nil)
     if setEffectActive and active~=arrestEffectState then
         setEffectActive(self,active)
         arrestEffectState=active
@@ -224,7 +228,7 @@ local function cancelSlowMotion(reason)
     slowAttackId,slowActive=nil,false
 end
 local function disable()
-    meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
+    meter,S.decayElapsed,S.outOfCombatElapsed,S.actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
     clearTransientCombatState()
     clearReservation()
     cancelSlowMotion('disabled')
@@ -239,11 +243,11 @@ local function deduct(amount)
     if not (amount>0) or meter<=0 then return 0 end
     local actual=math.min(meter,amount)
     meter=math.max(0,meter-actual)
-    if meter<CAPACITY then
+    if meter<C.CAPACITY then
         local weapon=types.Actor.getEquipment(self)[types.Actor.EQUIPMENT_SLOT.CarriedRight]
         if not reservationProtected(weapon) then clearReservation() end
     end
-    if meter<=0 then meter,decayElapsed=0,0 end
+    if meter<=0 then meter,S.decayElapsed=0,0 end
     return actual
 end
 local function update(dt)
@@ -255,7 +259,7 @@ local function update(dt)
     local now=core.getSimulationTime()
     local aggressive=isAggressive()
     if types.Actor.isDead(self) then
-        meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
+        meter,S.decayElapsed,S.outOfCombatElapsed,S.actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
         clearTransientCombatState()
         cancelSlowMotion('death')
     else
@@ -263,39 +267,39 @@ local function update(dt)
         local cState=clinchState()
         local inClinch=clinchActive(cState)
         local rawAction=combatActionActive(inClinch)
-        local fullInCombat=combat and meter>=CAPACITY
-        if combat and not wasInCombat then
+        local fullInCombat=combat and meter>=C.CAPACITY
+        if combat and not S.wasInCombat then
             -- Grant a full engagement grace when entering combat with carried-over meter.
-            if now-lastHitLandedAt>LULL_GRACE then lastHitLandedAt=now end
-            actionPauseElapsed=0
+            if now-S.lastHitLandedAt>C.LULL_GRACE then S.lastHitLandedAt=now end
+            S.actionPauseElapsed=0
         end
-        wasInCombat=combat
+        S.wasInCombat=combat
         local actionActive=false
         if combat then
             if inClinch or fullInCombat then
                 actionActive=inClinch
-                if fullInCombat then actionPauseElapsed=0 end
+                if fullInCombat then S.actionPauseElapsed=0 end
             elseif rawAction then
-                if actionPauseElapsed<ACTION_PAUSE_CAP then
-                    actionPauseElapsed=math.min(ACTION_PAUSE_CAP,actionPauseElapsed+dt)
+                if S.actionPauseElapsed<C.ACTION_PAUSE_CAP then
+                    S.actionPauseElapsed=math.min(C.ACTION_PAUSE_CAP,S.actionPauseElapsed+dt)
                     actionActive=true
                 end
             end
         else
-            actionPauseElapsed=0
+            S.actionPauseElapsed=0
         end
         if combat and (actionActive or fullInCombat) then
             -- Pause lull countdown during combat actions (up to ACTION_PAUSE_CAP=20s
             -- between hits when below 100%) and while holding a full (100%) charge in combat.
-            lastHitLandedAt=math.max(lastHitLandedAt,now-LULL_GRACE+dt)
+            S.lastHitLandedAt=math.max(S.lastHitLandedAt,now-C.LULL_GRACE+dt)
         end
-        if recentHealedPct>0 then
-            recentHealedPct=math.max(0,recentHealedPct-HEAL_WINDOW_DECAY*dt)
+        if S.recentHealedPct>0 then
+            S.recentHealedPct=math.max(0,S.recentHealedPct-C.HEAL_WINDOW_DECAY*dt)
         end
-        if aggressive and (now-lastHitLandedAt)>TEMPO_WINDOW then
-            tempo=math.max(TEMPO_BASE,tempo-TEMPO_DECAY_RATE*dt)
+        if aggressive and (now-S.lastHitLandedAt)>C.TEMPO_WINDOW then
+            S.tempo=math.max(C.TEMPO_BASE,S.tempo-C.TEMPO_DECAY_RATE*dt)
         elseif not aggressive then
-            tempo=1
+            S.tempo=1
         end
         -- Track unblocked damage taken (Fortify-adjusted) and active combat healing
         -- (RestoreHealth from spells/potions/scrolls/cast-when-used items only, excluding
@@ -303,86 +307,86 @@ local function update(dt)
         local effHp,maxHp=effectivePlayerHealth()
         local curActiveHealed=getActiveHealed and getActiveHealed(self) or nil
         local inClinchLose=cState~=nil and cState.phase=='lose'
-        if prevEffectiveHealth~=nil and combat and not pendingKick and not pendingThrow then
+        if S.prevEffectiveHealth~=nil and combat and not pendingKick and not pendingThrow then
             local pMode=penaltyMode()
-            local delta=effHp-prevEffectiveHealth
+            local delta=effHp-S.prevEffectiveHealth
             local activeHealDelta=0
             if curActiveHealed~=nil then
-                if prevActiveHealed~=nil and curActiveHealed>prevActiveHealed then
-                    activeHealDelta=curActiveHealed-prevActiveHealed
+                if S.prevActiveHealed~=nil and curActiveHealed>S.prevActiveHealed then
+                    activeHealDelta=curActiveHealed-S.prevActiveHealed
                 end
             elseif delta>.05 then
                 activeHealDelta=delta
             end
-            if pMode~='off' and delta<-.05 and not inClinchLose and now>clinchLossIgnoreUntil
-                and meter<CAPACITY then
+            if pMode~='off' and delta<-.05 and not inClinchLose and now>S.clinchLossIgnoreUntil
+                and meter<C.CAPACITY then
                 local lostPct=100*(-delta)/maxHp
-                local pen=math.min(DMG_PEN_CAP,lostPct*DMG_PEN_PER_PCT)
-                dmgLossTotal=dmgLossTotal+deduct(pen)
-                if aggressive then tempo=math.max(TEMPO_BASE,tempo-TEMPO_HIT_DROP) end
+                local pen=math.min(C.DMG_PEN_CAP,lostPct*C.DMG_PEN_PER_PCT)
+                S.dmgLossTotal=S.dmgLossTotal+deduct(pen)
+                if aggressive then S.tempo=math.max(C.TEMPO_BASE,S.tempo-C.TEMPO_HIT_DROP) end
             end
             if pMode=='standard' and activeHealDelta>.05 then
                 local healedPct=100*activeHealDelta/maxHp
-                healLossTotal=healLossTotal+deduct(healedPct*HEAL_PEN_PER_PCT)
-                recentHealedPct=recentHealedPct+healedPct
-                if recentHealedPct>=HEAL_LOCKOUT_THRESHOLD then
-                    healLockoutUntil=math.max(healLockoutUntil,now+HEAL_LOCKOUT_DURATION)
-                    if aggressive then tempo=TEMPO_BASE end
+                S.healLossTotal=S.healLossTotal+deduct(healedPct*C.HEAL_PEN_PER_PCT)
+                S.recentHealedPct=S.recentHealedPct+healedPct
+                if S.recentHealedPct>=C.HEAL_LOCKOUT_THRESHOLD then
+                    S.healLockoutUntil=math.max(S.healLockoutUntil,now+C.HEAL_LOCKOUT_DURATION)
+                    if aggressive then S.tempo=C.TEMPO_BASE end
                 end
             end
         end
-        prevEffectiveHealth=effHp
-        prevActiveHealed=curActiveHealed
+        S.prevEffectiveHealth=effHp
+        S.prevActiveHealed=curActiveHealed
 
         if meter>0 and not pendingKick and not pendingThrow and settings.get('adrenalineDecay') then
             if combat then
-                outOfCombatElapsed=0
-                if meter>=CAPACITY then
+                S.outOfCombatElapsed=0
+                if meter>=C.CAPACITY then
                     -- Full charge stays locked in combat (only active healing, clinch loss,
                     -- leaving combat, or spending it can drain a ready charge).
-                    decayElapsed=0
+                    S.decayElapsed=0
                 elseif actionActive then
                     -- Pause combat decay and lull drain while actively attacking, winding up,
                     -- blocking/parrying, kicking, sliding, or clinching.
-                elseif aggressive and (now-lastHitLandedAt)>=LULL_GRACE then
-                    lullLossTotal=lullLossTotal+deduct(LULL_DECAY_RATE*dt)
-                    decayElapsed=0
+                elseif aggressive and (now-S.lastHitLandedAt)>=C.LULL_GRACE then
+                    S.lullLossTotal=S.lullLossTotal+deduct(C.LULL_DECAY_RATE*dt)
+                    S.decayElapsed=0
                 else
-                    decayElapsed=decayElapsed+dt
-                    while decayElapsed>=DECAY_INTERVAL do
-                        decayElapsed=decayElapsed-DECAY_INTERVAL
-                        meter=math.max(0,meter-DECAY_AMOUNT)
+                    S.decayElapsed=S.decayElapsed+dt
+                    while S.decayElapsed>=C.DECAY_INTERVAL do
+                        S.decayElapsed=S.decayElapsed-C.DECAY_INTERVAL
+                        meter=math.max(0,meter-C.DECAY_AMOUNT)
                     end
                 end
             else
-                if outOfCombatElapsed<OUT_OF_COMBAT_GRACE then
-                    outOfCombatElapsed=outOfCombatElapsed+dt
-                    if outOfCombatElapsed>=OUT_OF_COMBAT_GRACE then
-                        local overflow=outOfCombatElapsed-OUT_OF_COMBAT_GRACE
-                        outOfCombatElapsed=OUT_OF_COMBAT_GRACE
-                        meter=math.max(0,meter-DECAY_AMOUNT)
-                        decayElapsed=overflow
+                if S.outOfCombatElapsed<C.OUT_OF_COMBAT_GRACE then
+                    S.outOfCombatElapsed=S.outOfCombatElapsed+dt
+                    if S.outOfCombatElapsed>=C.OUT_OF_COMBAT_GRACE then
+                        local overflow=S.outOfCombatElapsed-C.OUT_OF_COMBAT_GRACE
+                        S.outOfCombatElapsed=C.OUT_OF_COMBAT_GRACE
+                        meter=math.max(0,meter-C.DECAY_AMOUNT)
+                        S.decayElapsed=overflow
                     end
                 else
-                    decayElapsed=decayElapsed+dt
+                    S.decayElapsed=S.decayElapsed+dt
                 end
-                if outOfCombatElapsed>=OUT_OF_COMBAT_GRACE then
-                    while decayElapsed>=OUT_OF_COMBAT_INTERVAL do
-                        decayElapsed=decayElapsed-OUT_OF_COMBAT_INTERVAL
-                        meter=math.max(0,meter-DECAY_AMOUNT)
+                if S.outOfCombatElapsed>=C.OUT_OF_COMBAT_GRACE then
+                    while S.decayElapsed>=C.OUT_OF_COMBAT_INTERVAL do
+                        S.decayElapsed=S.decayElapsed-C.OUT_OF_COMBAT_INTERVAL
+                        meter=math.max(0,meter-C.DECAY_AMOUNT)
                     end
                 end
             end
-            if meter<=0 then meter,decayElapsed,outOfCombatElapsed=0,0,0 end
+            if meter<=0 then meter,S.decayElapsed,S.outOfCombatElapsed=0,0,0 end
         else
-            outOfCombatElapsed=0
+            S.outOfCombatElapsed=0
         end
     end
     local weapon=types.Actor.getEquipment(self)[types.Actor.EQUIPMENT_SLOT.CarriedRight]
     if not settings.get('superKickEnabled') then pendingKick=nil end
     local ranged=projectile(weapon)
     local eligible=settings.get('finisherEnabled') and available and not pendingKick and not pendingThrow
-        and meter>=CAPACITY and visible() and types.Actor.canMove(self)
+        and meter>=C.CAPACITY and visible() and types.Actor.canMove(self)
         and not clinchActive()
         and not types.Actor.isSwimming(self) and types.Actor.getStance(self)==types.Actor.STANCE.Weapon
         and (ranged or melee(weapon))
@@ -397,14 +401,14 @@ local function update(dt)
         reservedWeapon=weapon
         reservedProjectile=ranged
     end
-    if query(self)~=reservation then arm(self,reservation,MULTIPLIER,MIN_STRENGTH) end
+    if query(self)~=reservation then arm(self,reservation,C.MULTIPLIER,C.MIN_STRENGTH) end
 end
 -- Reserve at the actual foot contact, cancelling the charged sword channel.
 -- A native receipt spends only after a real ragdoll handoff. Rejected targets
 -- retain the charge; a miss never reserves it in the first place.
 local function reserveSuperKick(id)
     if not settings.get('superKickEnabled') or not settings.get('adrenalineEnabled') or not settings.get('ragdollEnabled')
-        or pendingKick or pendingThrow or reservationSpent() or meter<CAPACITY or not visible() or not types.Actor.canMove(self)
+        or pendingKick or pendingThrow or reservationSpent() or meter<C.CAPACITY or not visible() or not types.Actor.canMove(self)
         or types.Actor.isSwimming(self) or type(id)~='number' or id<1 or id%1~=0
         or id>9007199254740991 then return false end
     clearReservation()
@@ -416,7 +420,7 @@ local function superKickResolved(e)
     if not pendingKick or e.kickId~=pendingKick then return end
     lastKickId,pendingKick=e.kickId,nil
     if e.accepted~=true then rejectedKicks=rejectedKicks+1;return end
-    meter,decayElapsed,outOfCombatElapsed=0,0,0
+    meter,S.decayElapsed,S.outOfCombatElapsed=0,0,0
     spent,superKicks=spent+1,superKicks+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{kickId=e.kickId,superKick=true})
@@ -425,13 +429,13 @@ local perfectBlocks=0
 local function add(amount,ignoreLockout)
     if not (amount>0) then return end
     local now=core.getSimulationTime()
-    if not ignoreLockout and now<healLockoutUntil then return end
+    if not ignoreLockout and now<S.healLockoutUntil then return end
     local before=meter
-    meter=math.min(CAPACITY,meter+amount)
-    if meter>=CAPACITY-.001 then meter=CAPACITY end
-    if meter>before then decayElapsed,outOfCombatElapsed=0,0 end
+    meter=math.min(C.CAPACITY,meter+amount)
+    if meter>=C.CAPACITY-.001 then meter=C.CAPACITY end
+    if meter>before then S.decayElapsed,S.outOfCombatElapsed=0,0 end
     gains=gains+1
-    if before<CAPACITY and meter>=CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
+    if before<C.CAPACITY and meter>=C.CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
 end
 local function damaged(e)
     if not settings.get('adrenalineEnabled') then return end
@@ -448,28 +452,28 @@ local function damaged(e)
     local now=core.getSimulationTime()
     local aggressive=isAggressive()
     local rate=gainRate()
-    local minDmg=aggressive and AGGR_MIN_DAMAGE or CLASSIC_MIN_DAMAGE
-    local hpFrac=aggressive and AGGR_HEALTH_FRACTION or CLASSIC_HEALTH_FRACTION
+    local minDmg=aggressive and C.AGGR_MIN_DAMAGE or C.CLASSIC_MIN_DAMAGE
+    local hpFrac=aggressive and C.AGGR_HEALTH_FRACTION or C.CLASSIC_HEALTH_FRACTION
     local damageToFill=math.max(minDmg,hpFrac*e.targetMaxHealth)
     local wf=weakTargetFactor(e.target,e.targetMaxHealth)
-    local baseGain=CAPACITY*e.healthDamage/damageToFill*wf*rate
+    local baseGain=C.CAPACITY*e.healthDamage/damageToFill*wf*rate
     if aggressive then
         local risky=e.fast~=true and (e.rush==true or e.slide==true or e.fall==true
             or (e.sourceType=='ranged' and e.headHit==true))
         local charged=e.charged==true or (e.fast~=true and type(e.strength)=='number' and e.strength>=.8)
-        local styleMult=e.fast==true and STYLE_FAST or (risky and STYLE_RISKY or (charged and STYLE_CHARGED or STYLE_NORMAL))
+        local styleMult=e.fast==true and C.STYLE_FAST or (risky and C.STYLE_RISKY or (charged and C.STYLE_CHARGED or C.STYLE_NORMAL))
         local extraEnemies=math.max(0,combatEnemyCount()-1)
-        local multiBonus=math.min(MULTI_ENEMY_CAP,extraEnemies*MULTI_ENEMY_BONUS)
+        local multiBonus=math.min(C.MULTI_ENEMY_CAP,extraEnemies*C.MULTI_ENEMY_BONUS)
         local _,playerMaxHp,playerCurHp=effectivePlayerHealth()
         local strongBonus=0
         if e.targetMaxHealth>playerMaxHp*1.25 then
-            strongBonus=STRONG_FOE_BONUS*math.min(1,(e.targetMaxHealth/playerMaxHp-1.25)/1.25)
+            strongBonus=C.STRONG_FOE_BONUS*math.min(1,(e.targetMaxHealth/playerMaxHp-1.25)/1.25)
         end
-        local lowHpBonus=(playerCurHp/playerMaxHp<.40 and now>=healLockoutUntil) and LOW_HP_BONUS or 0
-        local totalMult=math.min(COMBINED_MULT_CAP,styleMult*tempo+multiBonus+strongBonus+lowHpBonus)
+        local lowHpBonus=(playerCurHp/playerMaxHp<.40 and now>=S.healLockoutUntil) and C.LOW_HP_BONUS or 0
+        local totalMult=math.min(C.COMBINED_MULT_CAP,styleMult*S.tempo+multiBonus+strongBonus+lowHpBonus)
         add(baseGain*totalMult)
-        local step=e.fast==true and TEMPO_STEP_FAST or TEMPO_STEP_HEAVY
-        tempo=math.min(TEMPO_MAX,tempo+step)
+        local step=e.fast==true and C.TEMPO_STEP_FAST or C.TEMPO_STEP_HEAVY
+        S.tempo=math.min(C.TEMPO_MAX,S.tempo+step)
         -- Claim any riposte bonus banked on this target from a recent clinch or perfect shield block.
         local entry=getTargetEntry(e.target,now,false)
         if entry then
@@ -485,8 +489,8 @@ local function damaged(e)
     else
         add(baseGain)
     end
-    lastHitLandedAt=now
-    actionPauseElapsed=0
+    S.lastHitLandedAt=now
+    S.actionPauseElapsed=0
 end
 -- The player's shield met a blow inside the perfect window (native receipt).
 local seenBlocks,blockOrder={},{}
@@ -499,7 +503,7 @@ local function perfectBlock(e)
         if #blockOrder>64 then seenBlocks[table.remove(blockOrder,1)]=nil end
     end
     perfectBlocks=perfectBlocks+1
-    actionPauseElapsed=0
+    S.actionPauseElapsed=0
     local attacker=e and e.attacker
     local wf=weakTargetFactor(attacker)
     local rate=gainRate()
@@ -508,16 +512,16 @@ local function perfectBlock(e)
         local entry=getTargetEntry(attacker,now,true)
         local dr=1
         if entry then
-            if now-entry.pblockLastAt>PBLOCK_DR_RESET then entry.pblockCount=0 end
-            dr=drScale(PBLOCK_DR,entry.pblockCount)
+            if now-entry.pblockLastAt>C.PBLOCK_DR_RESET then entry.pblockCount=0 end
+            dr=drScale(C.PBLOCK_DR,entry.pblockCount)
             entry.pblockCount=entry.pblockCount+1
             entry.pblockLastAt=now
-            entry.pblockRiposteUntil=now+PBLOCK_RIPOSTE_WINDOW
-            entry.pblockRipostePts=PBLOCK_RIPOSTE*dr*wf*rate
+            entry.pblockRiposteUntil=now+C.PBLOCK_RIPOSTE_WINDOW
+            entry.pblockRipostePts=C.PBLOCK_RIPOSTE*dr*wf*rate
         end
-        add(PBLOCK_IMMEDIATE*dr*wf*rate)
+        add(C.PBLOCK_IMMEDIATE*dr*wf*rate)
     else
-        add(PERFECT_BLOCK_CLASSIC_GAIN*wf*rate)
+        add(C.PERFECT_BLOCK_CLASSIC_GAIN*wf*rate)
     end
 end
 local function clinchAdrenaline(e)
@@ -525,31 +529,31 @@ local function clinchAdrenaline(e)
     local now=core.getSimulationTime()
     local target=e.target
     if e.result=='win' then
-        actionPauseElapsed=0
+        S.actionPauseElapsed=0
         local wf=weakTargetFactor(target)
         local rate=gainRate()
         if isAggressive() then
             local entry=getTargetEntry(target,now,true)
             local dr=1
             if entry then
-                if now-entry.clinchLastAt>CLINCH_DR_RESET then entry.clinchCount=0 end
-                dr=drScale(CLINCH_DR,entry.clinchCount)
+                if now-entry.clinchLastAt>C.CLINCH_DR_RESET then entry.clinchCount=0 end
+                dr=drScale(C.CLINCH_DR,entry.clinchCount)
                 entry.clinchCount=entry.clinchCount+1
                 entry.clinchLastAt=now
-                entry.clinchRiposteUntil=now+CLINCH_RIPOSTE_WINDOW
-                entry.clinchRipostePts=CLINCH_RIPOSTE*dr*wf*rate
+                entry.clinchRiposteUntil=now+C.CLINCH_RIPOSTE_WINDOW
+                entry.clinchRipostePts=C.CLINCH_RIPOSTE*dr*wf*rate
             end
-            add(CLINCH_IMMEDIATE*dr*wf*rate)
+            add(C.CLINCH_IMMEDIATE*dr*wf*rate)
         else
-            add(CAPACITY*BONUS_SHARE*wf*rate)
+            add(C.CAPACITY*C.BONUS_SHARE*wf*rate)
         end
     elseif e.result=='lose' then
-        clinchLossIgnoreUntil=now+.15
+        S.clinchLossIgnoreUntil=now+.15
         if penaltyMode()~='off' then
-            clinchLossTotal=clinchLossTotal+deduct(CLINCH_LOSS_PENALTY)
+            S.clinchLossTotal=S.clinchLossTotal+deduct(C.CLINCH_LOSS_PENALTY)
         end
         if isAggressive() then
-            tempo=math.max(TEMPO_BASE,tempo-TEMPO_HIT_DROP)
+            S.tempo=math.max(C.TEMPO_BASE,S.tempo-C.TEMPO_HIT_DROP)
         end
     end
 end
@@ -557,7 +561,7 @@ local function beginSlowMotion(attackId)
     if slowAttackId or not visible() then return end
     slowAttackId=attackId
     core.sendGlobalEvent('BrutalAdrenalineSlowMotion',
-        {player=self,attackId=attackId,duration=SLOW_DURATION,factor=SLOW_FACTOR})
+        {player=self,attackId=attackId,duration=C.SLOW_DURATION,factor=C.SLOW_FACTOR})
 end
 local function confirmedFinisher(e)
     if not settings.get('finisherEnabled') or not settings.get('adrenalineEnabled') or not settings.get('slowMotionEnabled') then return end
@@ -575,10 +579,10 @@ end
 local function fill(amount)
     if not settings.get('adrenalineEnabled') or types.Actor.isDead(self) then return false end
     local before=meter
-    meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed=math.max(0,math.min(CAPACITY,tonumber(amount) or CAPACITY)),0,0,0
-    lastHitLandedAt=core.getSimulationTime()
-    if meter<CAPACITY then clearReservation() end
-    if before<CAPACITY and meter>=CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
+    meter,S.decayElapsed,S.outOfCombatElapsed,S.actionPauseElapsed=math.max(0,math.min(C.CAPACITY,tonumber(amount) or C.CAPACITY)),0,0,0
+    S.lastHitLandedAt=core.getSimulationTime()
+    if meter<C.CAPACITY then clearReservation() end
+    if before<C.CAPACITY and meter>=C.CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
     syncArrestEffect(visible())
     return true
 end
@@ -592,7 +596,7 @@ local function resolved(e,ranged)
     if not ranged and not e.successful and not e.blocked then clearReservation();return end
     -- Do not require a current reservation: a menu/cancel event can arrive after
     -- an already-resolved native strike but before its notification reaches Lua.
-    meter,decayElapsed,outOfCombatElapsed=0,0,0;spent=spent+1
+    meter,S.decayElapsed,S.outOfCombatElapsed=0,0,0;spent=spent+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{attackId=e.attackId,token=e.token,source=ranged and 'projectile' or nil})
 end
@@ -605,7 +609,7 @@ local function projectileFinisher(e)
     end
 end
 local function applyThrowSpend()
-    meter,decayElapsed,outOfCombatElapsed=0,0,0;spent=spent+1
+    meter,S.decayElapsed,S.outOfCombatElapsed=0,0,0;spent=spent+1
     clearReservation()
     self:sendEvent('BrutalAdrenalineSpent',{source='throw'})
     syncArrestEffect(visible())
@@ -613,7 +617,7 @@ local function applyThrowSpend()
 end
 local function canReserveThrow()
     return settings.get('adrenalineEnabled') and not types.Actor.isDead(self)
-        and meter>=CAPACITY and not pendingKick and not pendingThrow and not reservationSpent()
+        and meter>=C.CAPACITY and not pendingKick and not pendingThrow and not reservationSpent()
 end
 local function spendThrow()
     return canReserveThrow() and applyThrowSpend()
@@ -638,29 +642,29 @@ return {
         cancelThrow=function(id) throwResolved({throwId=id,released=false}) end,status=function()
         local now=core.getSimulationTime()
         local aggressive=isAggressive()
-        return {amount=meter,capacity=CAPACITY,ready=meter>=CAPACITY and not pendingKick and not pendingThrow and not reservationSpent(),apiAvailable=available,
+        return {amount=meter,capacity=C.CAPACITY,ready=meter>=C.CAPACITY and not pendingKick and not pendingThrow and not reservationSpent(),apiAvailable=available,
             superKickPending=pendingKick,superKicks=superKicks,rejectedKicks=rejectedKicks,lastKickId=lastKickId,
             token=available and query(self) or '',gains=gains,spent=spent,hudVisible=hud.isVisible(),
-            fxVisible=fx.isVisible(),decayElapsed=decayElapsed,decayInterval=DECAY_INTERVAL,
-            inCombat=inCombat(),outOfCombatElapsed=outOfCombatElapsed,
-            outOfCombatGrace=OUT_OF_COMBAT_GRACE,outOfCombatInterval=OUT_OF_COMBAT_INTERVAL,
+            fxVisible=fx.isVisible(),decayElapsed=S.decayElapsed,decayInterval=C.DECAY_INTERVAL,
+            inCombat=inCombat(),outOfCombatElapsed=S.outOfCombatElapsed,
+            outOfCombatGrace=C.OUT_OF_COMBAT_GRACE,outOfCombatInterval=C.OUT_OF_COMBAT_INTERVAL,
             arrestDeferred=arrestEffectState==true,
-            decayAmount=DECAY_AMOUNT,mode=aggressive and 'aggressive' or 'classic',
+            decayAmount=C.DECAY_AMOUNT,mode=aggressive and 'aggressive' or 'classic',
             gainRate=settings.get('adrenalineGainRate'),penalties=penaltyMode(),
-            tempo=aggressive and tempo or 1,
-            lullActive=aggressive and inCombat() and meter<CAPACITY
-                and not (clinchActive() or (combatActionActive(false) and actionPauseElapsed<ACTION_PAUSE_CAP))
-                and (now-lastHitLandedAt)>=LULL_GRACE,
-            fullLocked=inCombat() and meter>=CAPACITY,
-            actionPaused=inCombat() and (clinchActive() or (combatActionActive(false) and actionPauseElapsed<ACTION_PAUSE_CAP)),
-            actionPauseElapsed=actionPauseElapsed,
-            actionPauseCap=ACTION_PAUSE_CAP,
+            tempo=aggressive and S.tempo or 1,
+            lullActive=aggressive and inCombat() and meter<C.CAPACITY
+                and not (clinchActive() or (combatActionActive(false) and S.actionPauseElapsed<C.ACTION_PAUSE_CAP))
+                and (now-S.lastHitLandedAt)>=C.LULL_GRACE,
+            fullLocked=inCombat() and meter>=C.CAPACITY,
+            actionPaused=inCombat() and (clinchActive() or (combatActionActive(false) and S.actionPauseElapsed<C.ACTION_PAUSE_CAP)),
+            actionPauseElapsed=S.actionPauseElapsed,
+            actionPauseCap=C.ACTION_PAUSE_CAP,
             strikeCommitted=strikeCommitted(),
-            healLocked=now<healLockoutUntil,
-            dmgLossTotal=dmgLossTotal,healLossTotal=healLossTotal,clinchLossTotal=clinchLossTotal,lullLossTotal=lullLossTotal,
+            healLocked=now<S.healLockoutUntil,
+            dmgLossTotal=S.dmgLossTotal,healLossTotal=S.healLossTotal,clinchLossTotal=S.clinchLossTotal,lullLossTotal=S.lullLossTotal,
             perfectBlocks=perfectBlocks,
             slowPending=slowAttackId~=nil and not slowActive,slowActive=slowActive,slowStarted=slowStarted,slowEnded=slowEnded,
-            slowDelay=SLOW_DELAY,slowDuration=SLOW_DURATION,slowFactor=SLOW_FACTOR}
+            slowDelay=C.SLOW_DELAY,slowDuration=C.SLOW_DURATION,slowFactor=C.SLOW_FACTOR}
     end},
     eventHandlers={BrutalDamagingHit=damaged,BrutalMeleeResolved=resolved,
         BrutalProjectileFinisher=projectileFinisher,
@@ -671,7 +675,7 @@ return {
         -- Environmental kick that drops an opponent over a ledge or into an obstacle.
         BrutalAdrenalineBonus=function(e)
             if settings.get('adrenalineEnabled') and not types.Actor.isDead(self) then
-                add(CAPACITY*BONUS_SHARE*weakTargetFactor(e and e.target)*gainRate())
+                add(C.CAPACITY*C.BONUS_SHARE*weakTargetFactor(e and e.target)*gainRate())
             end
         end,
         BrutalPerfectShieldBlock=perfectBlock,
@@ -695,7 +699,7 @@ return {
             local amount=mode=='' and command:lower():match('^%s*adrenaline%s*(%d*)%s*$')
             if not amount then return end
             if fill(amount~='' and tonumber(amount) or nil) then
-                ui.printToConsole(('Adrenaline %d/%d'):format(meter,CAPACITY),ui.CONSOLE_COLOR.Success)
+                ui.printToConsole(('Adrenaline %d/%d'):format(meter,C.CAPACITY),ui.CONSOLE_COLOR.Success)
             else ui.printToConsole('Adrenaline: the player is dead',ui.CONSOLE_COLOR.Error) end
         end,
         onFrame=function(dt)
@@ -706,16 +710,16 @@ return {
             -- Menus may pause simulation updates, so cancel and hide here too.
             local show=visible()
             if not show then clearReservation();cancelSlowMotion('hidden') end
-            hud.draw(meter,CAPACITY,show and settings.get('adrenalineHudEnabled'),core.getRealTime())
-            if settings.get('adrenalineFxEnabled') then fx.draw(meter>=CAPACITY,show,core.getSimulationTime(),dt)
+            hud.draw(meter,C.CAPACITY,show and settings.get('adrenalineHudEnabled'),core.getRealTime())
+            if settings.get('adrenalineFxEnabled') then fx.draw(meter>=C.CAPACITY,show,core.getSimulationTime(),dt)
             else fx.destroy() end
             syncArrestEffect(show)
         end,
         -- A save between contact and its queued receipt must not duplicate a
         -- reserved charge. Pending attacks themselves are transient on reload.
         onSave=function()
-            return {amount=(pendingKick or reservationSpent()) and 0 or meter,decayElapsed=decayElapsed,
-                outOfCombatElapsed=outOfCombatElapsed,throwId=pendingThrow}
+            return {amount=(pendingKick or reservationSpent()) and 0 or meter,decayElapsed=S.decayElapsed,
+                outOfCombatElapsed=S.outOfCombatElapsed,throwId=pendingThrow}
         end,
         onLoad=function(data)
             pendingKick,lastKickId=nil,nil
@@ -725,14 +729,14 @@ return {
             clearReservation()
             cancelSlowMotion('load')
             clearTransientCombatState()
-            dmgLossTotal,healLossTotal,clinchLossTotal,lullLossTotal=0,0,0,0
+            S.dmgLossTotal,S.healLossTotal,S.clinchLossTotal,S.lullLossTotal=0,0,0,0
             local value=data and data.amount or 0
-            meter=type(value)=='number' and value==value and math.max(0,math.min(CAPACITY,value)) or 0
+            meter=type(value)=='number' and value==value and math.max(0,math.min(C.CAPACITY,value)) or 0
             local decay=data and data.decayElapsed or 0
-            decayElapsed=type(decay)=='number' and decay==decay and math.max(0,math.min(DECAY_INTERVAL,decay)) or 0
+            S.decayElapsed=type(decay)=='number' and decay==decay and math.max(0,math.min(C.DECAY_INTERVAL,decay)) or 0
             local ooc=data and data.outOfCombatElapsed or 0
-            outOfCombatElapsed=type(ooc)=='number' and ooc==ooc and math.max(0,math.min(OUT_OF_COMBAT_GRACE,ooc)) or 0
-            lastHitLandedAt=core.getSimulationTime()
+            S.outOfCombatElapsed=type(ooc)=='number' and ooc==ooc and math.max(0,math.min(C.OUT_OF_COMBAT_GRACE,ooc)) or 0
+            S.lastHitLandedAt=core.getSimulationTime()
             gains,spent,serial=0,0,0
             slowStarted,slowEnded=0,0
             seen,seenOrder={},{}
