@@ -3346,7 +3346,7 @@ namespace MWRender
 
         const bool passiveOrEquip = (isPassiveArmGroup(right) || isEquipOrUnequip(right))
             && (isPassiveArmGroup(left) || isEquipOrUnequip(left))
-            && (isPassiveArmGroup(torso) || isEquipOrUnequip(torso));
+            && (isPassiveArmGroup(torso) || isEquipOrUnequip(torso) || torso.starts_with("brutal_kick"));
         if (!passiveOrEquip)
             return 1.f;
 
@@ -3488,14 +3488,13 @@ namespace MWRender
                 }
                 else
                 {
-                    // Dark Messiah player_interp_speedlock_first_pitch = 4.0/s; ramp up faster
-                    // toward 1.0 when entering an attack/aim action so strikes meet the crosshair.
-                    const float rate = target > mArmPitchFactor ? 8.f : 4.f;
-                    const float maxStep = std::max(0.f, timepassed) * rate;
-                    if (target > mArmPitchFactor)
-                        mArmPitchFactor = std::min(target, mArmPitchFactor + maxStep);
-                    else
-                        mArmPitchFactor = std::max(target, mArmPitchFactor - maxStep);
+                    // Smooth exponential blend between passive/idle look-down attenuation (0.4)
+                    // and active aim/attack pitch (1.0) without abrupt velocity knees.
+                    const float rate = target > mArmPitchFactor ? 10.f : 5.f;
+                    const float alpha = 1.f - std::exp(-rate * std::max(0.f, timepassed));
+                    mArmPitchFactor += (target - mArmPitchFactor) * alpha;
+                    if (std::abs(target - mArmPitchFactor) < 1e-3f)
+                        mArmPitchFactor = target;
                 }
                 const float deltaPitch = -(1.f - mArmPitchFactor) * pitch;
                 const bool counterPitch = std::abs(deltaPitch) > 1e-4f;
@@ -5396,8 +5395,11 @@ namespace MWRender
             return;
         mFirstPersonNeckController = nullptr;
         mFirstPersonArmPitchControllers = {};
-        mArmPitchFactor = 1.f;
-        mArmPitchFactorInitialized = false;
+        if (mViewMode != VM_FirstPerson)
+        {
+            mArmPitchFactor = 1.f;
+            mArmPitchFactorInitialized = false;
+        }
         WeaponAnimation::deleteControllers();
 
         if (mViewMode == VM_FirstPerson)

@@ -4100,9 +4100,13 @@ namespace MWMechanics
             osg::Vec3f rot = cls.getRotationVector(mPtr);
             osg::Vec3f vec(movementSettings.asVec3());
             // The two source movement events carry the rush. Walking input must
-            // not steer their retained world momentum between the blows.
+            // not steer their retained world momentum between the blows, and
+            // jumping mid-rush must not launch that momentum into the air.
             if (mBrutalCombo == BrutalCombo::Rush)
-                vec.x() = vec.y() = 0.f;
+            {
+                vec = osg::Vec3f();
+                movementSettings.mPosition[2] = 0.f;
+            }
             if (kineticPlayer && !inwater && !flying)
             {
                 const float jumpInput = vec.z();
@@ -4358,7 +4362,7 @@ namespace MWMechanics
             bool wasInJump = mInJump;
             mInJump = false;
             const float jumpHeight = cls.getJump(mPtr);
-            if (jumpHeight <= 0.f || sneak || inwater || flying || !solid)
+            if (jumpHeight <= 0.f || sneak || inwater || flying || !solid || mBrutalCombo == BrutalCombo::Rush)
             {
                 vec.z() = 0.f;
                 // Following code might assign some vertical movement regardless, need to reset this manually
@@ -6294,6 +6298,17 @@ namespace MWMechanics
         auto& stats = mPtr.getClass().getCreatureStats(mPtr);
         const float* move = mPtr.getClass().getMovementSettings(mPtr).mPosition;
         mBrutalNeutralAttack = false;
+        const auto world = MWBase::Environment::get().getWorld();
+        const bool sprintRushReady = Settings::game().mDarkMessiahComboAttacks && mBrutalSprinting
+            && isBrutalOneHanded(mWeaponType) && !mInJump && world->isOnGround(mPtr)
+            && !world->isSwimming(mPtr) && !world->isFlying(mPtr) && mAnimation->hasAnimation("brutal_rush");
+        if (sprintRushReady && !brutalActiveKey("brutal spear grip"))
+        {
+            // Sprint rush opens with a horizontal slash rather than a directional forward chop.
+            mAttackType = "slash";
+            stats.mBrutalSlashRight = false;
+            return;
+        }
         if (std::abs(move[1]) > std::abs(move[0]) + 0.2f)
             mAttackType = move[1] > 0.f && !brutalActiveKey("brutal spear grip") ? "chop" : "thrust";
         else if (std::abs(move[0]) > std::abs(move[1]) + 0.2f)

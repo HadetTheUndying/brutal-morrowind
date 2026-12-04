@@ -1704,6 +1704,7 @@ namespace MWLua
                     onStrikeMagic = options.get_or("brutalOnStrikeMagic", false),
                     brutalSlide = options.get_or("brutalSlide", false),
                     brutalSuperKick = options.get_or("brutalSuperKick", false),
+                    groundFinisher = options.get_or("brutalGroundFinisher", false),
                     ordinaryKick = options.get_or("brutalKick", false) && !options.get_or("brutalSuperKick", false)
                         && !options.get_or("brutalSlide", false),
                     attackId, charged = options.get_or("brutalCharged", false), weak = options.get_or("brutalWeak", false),
@@ -1819,9 +1820,10 @@ namespace MWLua
                             // Cut-eligible adrenaline finishers retain their single-point pre-cut
                             // impulse before decapitation/bisection/limb-severing launches fragments.
                             const bool poweredNonCutMelee = sourceType == MWMechanics::DamageSourceType::Melee
-                                && powered && !specialMelee && !brutalSlide
+                                && powered && !specialMelee && !brutalSlide && !groundFinisher
                                 && !(Settings::game().mBrutalDismemberment && cutCandidate);
                             const bool chargedMelee = sourceType == MWMechanics::DamageSourceType::Melee
+                                && !groundFinisher
                                 && ((charged && !powered && !weak && !specialMelee && !brutalSlide)
                                     || poweredNonCutMelee);
                             bool skipFreshPushRagdoll = false;
@@ -1844,7 +1846,13 @@ namespace MWLua
                             }
                             const bool kickApplied = (ordinaryKick || (chargedMelee && !skipFreshPushRagdoll))
                                 && lethalPoint && world->startNpcRagdoll(target, launchVelocity, lethalPoint);
-                            if (!kickApplied && !skipFreshPushRagdoll && Settings::game().mRagdollEnhancement && lethalPoint)
+                            if (groundFinisher)
+                            {
+                                // Keep a prone victim pinned beneath the finisher blade instead of pushing it away.
+                                if (world->getNpcRagdollState(target).empty())
+                                    world->startNpcRagdoll(target, osg::Vec3f());
+                            }
+                            else if (!kickApplied && !skipFreshPushRagdoll && Settings::game().mRagdollEnhancement && lethalPoint)
                             {
                                 // The hit owns one primary point impulse. Starting
                                 // with zero kick avoids stacking the old launch.

@@ -71,7 +71,12 @@ I.Combat.addOnHitHandler(function(attack)
         local actorRight = planar(attack.attacker.rotation * util.vector3(1, 0, 0))
             or (fwd and util.vector3(fwd.y, -fwd.x, 0)) or util.vector3(1, 0, 0)
         local side = attack.brutalImpactDirection and planar(attack.brutalImpactDirection) or nil
-        if attack.brutalKick and not attack.brutalSlide and not attack.brutalSuperKick
+        if attack.brutalGroundFinisher then
+            -- Ground finishers pin the prone victim beneath the blade rather than launching them away.
+            authoredVelocity = util.vector3(0, 0, 0)
+            lastDirection = nil
+            hitAge = 0
+        elseif attack.brutalKick and not attack.brutalSlide and not attack.brutalSuperKick
             and attack.brutalRagdollVelocity then
             authoredVelocity = attack.brutalRagdollVelocity
             hitAge = 0
@@ -118,7 +123,7 @@ I.Combat.addOnHitHandler(function(attack)
             authoredVelocity = dir * speed + util.vector3(0, 0, lift)
             hitAge = 0
         end
-        if fwd then
+        if fwd and not attack.brutalGroundFinisher then
             lastDirection = (attack.sourceType == 'melee' and not attack.brutalPowered and side
                 and planar(fwd * 0.55 + side * 0.83)) or fwd
             hitAge = 0
