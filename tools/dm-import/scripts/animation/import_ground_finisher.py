@@ -121,6 +121,9 @@ def build(vm, folder, model, kind, process_pose, reversal=None):
     if reversal:
         segments = [(start, times, [reversal.apply(pose, start + time, item_events['in'], item_events['out'])
                                     for time, pose in zip(times, poses)]) for start, times, poses in segments]
+        if not vm.shield:
+            segments = [(start, times, [fit_sword_left_grasp(vm, pose) for pose in poses])
+                        for start, times, poses in segments]
     Viewmodel.write(vm, folder, GROUP, segments, marks)
     return vm.groups[folder.name][GROUP]
 
@@ -134,19 +137,52 @@ def calibrated_pose(pose, factors):
 
 
 def sword_pose(vm, pose):
-    pose = vm.native_pose(pose)
-    if vm.shield:
-        return pose
+    # Keep the authored reach; fit the native finger curl to the hilt after the
+    # separate sword-entity reversal has been applied.
+    return vm.native_pose(pose)
+
+
+def fit_sword_left_grasp(vm, pose):
+    """Center the native finger curl on the reversed hilt during the grasp.
+
+    Source has four finger landmarks and different palm proportions. Following
+    their directions on the three-bone native fingers preserves the gesture but
+    does not put the handle inside their curl. Translate the coherent left arm
+    by the measured radial error, retaining all joint/finger rotations and the
+    authored position along the hilt. Open/reaching hands remain unmodified.
+    """
     world = vm.fk(pose)
-    left, right = (world[f'Bip01 {side} Hand'][0, 3] for side in 'LR')
-    # Retarget the open hand outside the grip. The native forearms are
-    # thicker than the donor's, especially with armor equipped.
-    clearance = np.clip(9. - (right - left), 0., 10.)
+    item = world['Weapon Bone']
+    inverse = np.linalg.inv(item)
+    centers, radii = [], []
+    for finger in range(1, 5):
+        points = np.asarray([(inverse @ world[f'Bip01 L Finger{finger}{suffix}'])[:3, 3]
+                             for suffix in ('', '1', '2')])
+        a, b = points[1:] - points[0]
+        normal = np.cross(a, b)
+        squared = float(normal @ normal)
+        if squared < 1e-8:
+            return pose
+        center = points[0] + (np.cross(normal, a) * (b @ b)
+                              + np.cross(b, normal) * (a @ a)) / (2 * squared)
+        centers.append(center)
+        radii.append(float(np.linalg.norm(center - points[0])))
+    center = np.mean(centers, axis=0)
+    radial = np.asarray([center[0], 0., center[2]])
+    def blend(value):
+        value = float(np.clip(value, 0., 1.))
+        return value * value * (3. - 2. * value)
+    weight = (blend((9. - np.linalg.norm(radial)) / 5.)
+              * blend((7. - max(radii)) / 3.) * blend((-1. - center[1]) / 2.))
+    if weight <= 0.:
+        return pose
+    delta = -weight * (item[:3, :3] @ radial)
     clavicle = 'Bip01 L Clavicle'
     rotation, translation = pose[clavicle]
     parent = world[vm.parents[clavicle]][:3, :3]
-    pose[clavicle] = rotation, translation - parent.T @ np.array([clearance, 0., 0.])
-    return pose
+    result = dict(pose)
+    result[clavicle] = rotation, translation + parent.T @ delta
+    return result
 
 
 def dagger_pose(vm, factors):
