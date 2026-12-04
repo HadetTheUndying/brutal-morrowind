@@ -737,6 +737,203 @@ namespace MWPhysics
             return corpseImpulse(bestPart, point, localDeltaV, carryDeltaV, isMelee);
         }
 
+        bool groundFinisherImpulse(const btVector3& point, btScalar strength, bool pullOut) override
+        {
+            if (mBodies.empty() || !RagdollEnhancement::finite(point) || !std::isfinite(strength))
+                return false;
+            std::size_t bestPart = mBodies.size();
+            btScalar bestDist2 = BT_LARGE_FLOAT;
+            for (std::size_t i = 0; i < mBodies.size(); ++i)
+            {
+                const btRigidBody* body = mBodies[i];
+                if (!body || !body->isInWorld() || body->isStaticOrKinematicObject()
+                    || !std::isfinite(body->getInvMass()) || body->getInvMass() <= 0
+                    || body->getLinearFactor() != btVector3(1, 1, 1))
+                    continue;
+                const btScalar d2 = (body->getWorldTransform().getOrigin() - point).length2();
+                if (std::isfinite(d2) && d2 < bestDist2)
+                {
+                    bestDist2 = d2;
+                    bestPart = i;
+                }
+            }
+            if (bestPart >= mBodies.size())
+                return false;
+
+            const unsigned frag = fragmentIndex(bestPart);
+            std::vector<std::size_t> activeParts;
+            activeParts.reserve(mBodies.size());
+            for (std::size_t i = 0; i < mBodies.size(); ++i)
+            {
+                auto* b = mBodies[i];
+                if (sameFragment(bestPart, i) && b && b->isInWorld() && !b->isStaticOrKinematicObject()
+                    && std::isfinite(b->getInvMass()) && b->getInvMass() > 0
+                    && b->getLinearFactor() == btVector3(1, 1, 1))
+                    activeParts.push_back(i);
+            }
+            if (activeParts.empty())
+                return false;
+
+            for (std::size_t i : activeParts)
+                mBodies[i]->activate(true);
+            if (frag < mFootWakeTime.size())
+            {
+                mFootWakeTime[frag] = btScalar(0);
+                mFootQuietTime[frag] = btScalar(0);
+                mFragmentSettled[frag] = false;
+            }
+
+            const btScalar s = btClamped(strength, btScalar(0.5), btScalar(1.6));
+            std::uint64_t rng = mGeneration * 0x9e3779b97f4a7c15ULL
+                ^ (static_cast<std::uint64_t>(++mImpactCount) * 0xbf58476d1ce4e5b9ULL)
+                ^ (pullOut ? 0x94d049bb133111ebULL : 0ULL);
+            const auto nextUnit = [&]() -> btScalar {
+                rng ^= rng >> 12;
+                rng ^= rng << 25;
+                rng ^= rng >> 27;
+                return btScalar(rng & 0xffff) / btScalar(65535);
+            };
+            const auto signedUnit = [&]() -> btScalar { return nextUnit() * btScalar(2) - btScalar(1); };
+
+            const btVector3 anchor = mBodies[bestPart]->getCenterOfMassPosition();
+            const bool humanoid = mBodies.size() == 11;
+
+            const auto applyBodyJolt = [&](btRigidBody* b, const btVector3& deltaV, const btVector3& deltaW) {
+                if (deltaV.length2() > btScalar(1e-6))
+                    b->applyCentralImpulse(deltaV / b->getInvMass());
+                if (deltaW.length2() > btScalar(1e-6))
+                {
+                    const btVector3 nextW = b->getAngularVelocity() + deltaW;
+                    if (RagdollEnhancement::finite(nextW) && nextW.length2() <= btScalar(144))
+                        b->setAngularVelocity(nextW);
+                }
+            };
+
+            if (pullOut)
+            {
+                // Extracting a buried blade briefly lifts the chest and adjoining shoulders/head
+                // a few centimetres before gravity drops the corpse limp again.
+                for (std::size_t i : activeParts)
+                {
+                    auto* b = mBodies[i];
+                    btScalar lift = 0;
+                    btScalar spin = 0;
+                    if (humanoid)
+                    {
+                        if (i == 1) { lift = btScalar(85); spin = btScalar(2.0); }
+                        else if (i == 0 || i == 2) { lift = btScalar(48); spin = btScalar(1.5); }
+                        else if (i == 3 || i == 5) { lift = btScalar(44); spin = btScalar(1.2); }
+                        else if (i == 4 || i == 6) { lift = btScalar(28); spin = btScalar(1.0); }
+                    }
+                    else
+                    {
+                        lift = (i == bestPart) ? btScalar(55) : btScalar(22);
+                        spin = (i == bestPart) ? btScalar(1.4) : btScalar(0.6);
+                    }
+                    if (lift <= 0)
+                        continue;
+                    const btScalar jitter = btScalar(0.88) + btScalar(0.24) * nextUnit();
+                    const btVector3 deltaV(signedUnit() * btScalar(6) * s, signedUnit() * btScalar(6) * s,
+                        lift * s * jitter);
+                    const btVector3 deltaW(signedUnit() * spin * s, signedUnit() * spin * s,
+                        signedUnit() * spin * btScalar(0.5) * s);
+                    applyBodyJolt(b, deltaV, deltaW);
+                }
+                return true;
+            }
+
+            // Strike impact: pin the struck torso down against the floor so the corpse never
+            // slides away from the blade, while the head and limbs spasm sharply upward/outward
+            // and fall limp back onto the ground (matching Dark Messiah's pinned ground-impale recoil).
+            for (std::size_t i : activeParts)
+            {
+                auto* b = mBodies[i];
+                btVector3 radial = b->getCenterOfMassPosition() - anchor;
+                radial.setZ(0);
+                const btScalar rlen = radial.length();
+                if (rlen > btScalar(1e-3))
+                    radial /= rlen;
+                else
+                    radial.setValue(signedUnit(), signedUnit(), 0);
+
+                const btScalar jitter = btScalar(0.85) + btScalar(0.30) * nextUnit();
+                btVector3 deltaV(0, 0, 0);
+                btVector3 deltaW(0, 0, 0);
+
+                if (humanoid)
+                {
+                    switch (i)
+                    {
+                        case 1: // Spine1 / Chest: pinned down beneath the strike
+                            deltaV = btVector3(signedUnit() * btScalar(10) * s, signedUnit() * btScalar(10) * s,
+                                btScalar(-60) * s);
+                            deltaW = btVector3(signedUnit() * btScalar(2.2) * s, signedUnit() * btScalar(2.2) * s,
+                                signedUnit() * btScalar(1.0) * s);
+                            break;
+                        case 0: // Pelvis: braced down, minimal planar drift
+                            deltaV = btVector3(signedUnit() * btScalar(8) * s, signedUnit() * btScalar(8) * s,
+                                btScalar(-30) * s);
+                            deltaW = btVector3(signedUnit() * btScalar(1.5) * s, signedUnit() * btScalar(1.5) * s,
+                                signedUnit() * btScalar(0.7) * s);
+                            break;
+                        case 2: // Head: sharp jolt up and back off the floor
+                            deltaV = radial * (btScalar(34) * s * jitter)
+                                + btVector3(0, 0, btScalar(130) * s * jitter);
+                            deltaW = btVector3(signedUnit() * btScalar(4.8) * s, signedUnit() * btScalar(4.8) * s,
+                                signedUnit() * btScalar(3.2) * s);
+                            break;
+                        case 3:
+                        case 5: // Upper arms
+                            deltaV = radial * (btScalar(24) * s * jitter)
+                                + btVector3(0, 0, btScalar(72) * s * jitter);
+                            deltaW = btVector3(signedUnit() * btScalar(2.8) * s, signedUnit() * btScalar(2.8) * s,
+                                signedUnit() * btScalar(1.8) * s);
+                            break;
+                        case 4:
+                        case 6: // Forearms / hands: strongest visible recoil spasm
+                            deltaV = radial * (btScalar(40) * s * jitter)
+                                + btVector3(0, 0, btScalar(110) * s * jitter);
+                            deltaW = btVector3(signedUnit() * btScalar(4.0) * s, signedUnit() * btScalar(4.0) * s,
+                                signedUnit() * btScalar(2.5) * s);
+                            break;
+                        case 7:
+                        case 9: // Thighs
+                            deltaV = radial * (btScalar(16) * s * jitter)
+                                + btVector3(0, 0, btScalar(52) * s * jitter);
+                            deltaW = btVector3(signedUnit() * btScalar(2.0) * s, signedUnit() * btScalar(2.0) * s,
+                                signedUnit() * btScalar(1.2) * s);
+                            break;
+                        case 8:
+                        case 10: // Calves / feet
+                            deltaV = radial * (btScalar(30) * s * jitter)
+                                + btVector3(0, 0, btScalar(88) * s * jitter);
+                            deltaW = btVector3(signedUnit() * btScalar(3.2) * s, signedUnit() * btScalar(3.2) * s,
+                                signedUnit() * btScalar(2.0) * s);
+                            break;
+                    }
+                }
+                else
+                {
+                    if (i == bestPart)
+                    {
+                        deltaV = btVector3(signedUnit() * btScalar(10) * s, signedUnit() * btScalar(10) * s,
+                            btScalar(-55) * s);
+                        deltaW = btVector3(signedUnit() * btScalar(2.0) * s, signedUnit() * btScalar(2.0) * s,
+                            signedUnit() * btScalar(1.0) * s);
+                    }
+                    else
+                    {
+                        deltaV = radial * (btScalar(26) * s * jitter)
+                            + btVector3(0, 0, btScalar(75) * s * jitter);
+                        deltaW = btVector3(signedUnit() * btScalar(2.8) * s, signedUnit() * btScalar(2.8) * s,
+                            signedUnit() * btScalar(1.5) * s);
+                    }
+                }
+                applyBodyJolt(b, deltaV, deltaW);
+            }
+            return true;
+        }
+
         void inherit(const RagdollStepAction& previous, btTypedConstraint* removed,
             btCollisionWorld* world = nullptr) override
         {

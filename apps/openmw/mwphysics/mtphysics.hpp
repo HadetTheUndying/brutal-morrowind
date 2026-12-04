@@ -94,6 +94,8 @@ namespace MWPhysics
         bool applyRagdollCorpseImpulseAtPoint(btActionInterface* action, const btVector3& point,
             const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee,
             unsigned ignoredFragmentMask = 0);
+        bool applyRagdollGroundFinisherImpulse(btActionInterface* action, const btVector3& point,
+            btScalar strength, bool pullOut);
         std::map<std::string, double> readRagdollControl(btActionInterface* action) const;
         struct SuperKickActor
         {

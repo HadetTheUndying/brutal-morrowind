@@ -1994,6 +1994,15 @@ namespace MWPhysics
             point, localDeltaV, carryDeltaV, isMelee, ignoredFragmentMask);
     }
 
+    bool PhysicsTaskScheduler::applyRagdollGroundFinisherImpulse(btActionInterface* action,
+        const btVector3& point, btScalar strength, bool pullOut)
+    {
+        if (!action)
+            return false;
+        MaybeExclusiveLock lock(mCollisionWorldMutex, mLockingPolicy);
+        return static_cast<RagdollStepAction*>(action)->groundFinisherImpulse(point, strength, pullOut);
+    }
+
     std::map<std::string, double> PhysicsTaskScheduler::readRagdollControl(btActionInterface* action) const
     {
         MaybeSharedLock lock(mCollisionWorldMutex, mLockingPolicy);

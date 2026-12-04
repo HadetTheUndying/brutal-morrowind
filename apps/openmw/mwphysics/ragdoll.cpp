@@ -1330,6 +1330,13 @@ namespace MWPhysics
             Misc::Convert::toBullet(carryDeltaV * mKickScale), isMelee, ignoredFragmentMask);
     }
 
+    bool Ragdoll::applyGroundFinisherImpulse(const osg::Vec3f& point, float strength, bool pullOut)
+    {
+        if (!mRegistered || mParts.empty()) return false;
+        return mTaskScheduler->applyRagdollGroundFinisherImpulse(mJointFriction.get(),
+            Misc::Convert::toBullet(point), btScalar(strength * mKickScale), pullOut);
+    }
+
     bool Ragdoll::startSuperKick(std::uint64_t token, std::uint64_t kickId, const osg::Vec3f& velocity,
         const btCollisionObject* attacker)
     {

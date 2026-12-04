@@ -344,6 +344,8 @@ namespace MWPhysics
         std::map<std::string, double> getNpcRagdollEnhancementState(const MWWorld::Ptr& ptr) const;
         bool applyNpcRagdollImpact(const MWWorld::Ptr& ptr, std::size_t part, const osg::Vec3f& point,
             const osg::Vec3f& impulse, std::uint64_t id);
+        bool applyNpcRagdollGroundFinisherImpulse(const MWWorld::Ptr& ptr, const osg::Vec3f& point,
+            float strength, bool pullOut);
         bool applyMeleeRagdollHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon, int attackType,
             float attackStrength, bool charged, bool weak, bool slashRight,
             const osg::Vec3f& origin, const osg::Vec3f& forward, float reach);

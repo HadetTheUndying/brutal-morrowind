@@ -198,7 +198,9 @@ namespace MWRender
     {
         const float hit = getTextKeyTime(std::string(group) + ": hit");
         const bool sweeping = hasPolearmViewmodel();
-        const auto mount = sampleBoneInModelSpace(group, "Weapon Bone", hit + (sweeping ? .018f : 0.f));
+        const bool dualDagger = mViewmodelSet == BrutalViewmodel_Dagger;
+        const auto mount = sampleBoneInModelSpace(
+            group, dualDagger ? "Brutal Left Weapon" : "Weapon Bone", hit + (sweeping ? .018f : 0.f));
         const auto eye = sampleBoneInModelSpace(group, "Brutal Camera Pivot", hit);
         const auto carrier = sampleBoneInModelSpace(group, "Brutal Camera Carrier", hit);
         const auto root = nodeWorld(mObjectRoot);

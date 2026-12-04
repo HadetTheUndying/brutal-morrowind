@@ -3594,6 +3594,21 @@ namespace MWRender
                     && !past("brutal_backstab_cancel", "brutal_backstab_cancel: show offhand"));
             mObjectParts[ESM::PRT_Shield]->getNode()->setNodeMask(hidden ? 0u : ~0u);
         }
+        if (mViewMode == VM_FirstPerson && !mBodyAwareness && mObjectParts[ESM::PRT_Weapon])
+        {
+            // Dark Messiah hides the right dagger off-screen during the dual-dagger
+            // ground impale (events 2157/2167) so the open right palm drives the
+            // left dagger's pommel straight down into the victim.
+            const auto past = [this](std::string_view key) {
+                const float marker = getTextKeyTime(key);
+                return marker >= 0.f && getCurrentTime("brutal_ground_finisher") >= marker;
+            };
+            const bool hidden = mViewmodelSet == BrutalViewmodel_Dagger
+                && isPlaying("brutal_ground_finisher")
+                && past("brutal_ground_finisher: hide mainhand")
+                && !past("brutal_ground_finisher: show mainhand");
+            mObjectParts[ESM::PRT_Weapon]->getNode()->setNodeMask(hidden ? 0u : ~0u);
+        }
 
         updateRagdollGarmentCoverage(timepassed);
         updateRagdollGarmentAudit(timepassed);

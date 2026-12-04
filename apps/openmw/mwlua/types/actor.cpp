@@ -1864,9 +1864,19 @@ namespace MWLua
                                 && lethalPoint && world->startNpcRagdoll(target, launchVelocity, lethalPoint);
                             if (groundFinisher)
                             {
-                                // Keep a prone victim pinned beneath the finisher blade instead of pushing it away.
+                                // Keep a prone victim pinned beneath the finisher blade instead of pushing it away,
+                                // while jolting the head and limbs in place so the body reacts to the impale.
                                 if (world->getNpcRagdollState(target).empty())
                                     world->startNpcRagdoll(target, osg::Vec3f());
+                                const osg::Vec3f point = lethalPoint.value_or(
+                                    target.getRefData().getPosition().asVec3() + osg::Vec3f(0.f, 0.f, 12.f));
+                                float finisherStrength = 1.f;
+                                if (!weaponId.empty())
+                                    if (const auto* w = world->getStore().get<ESM::Weapon>().search(weaponId))
+                                        if (w->mData.mType == ESM::Weapon::BluntTwoWide
+                                            || w->mData.mType == ESM::Weapon::SpearTwoWide)
+                                            finisherStrength = 1.25f;
+                                world->applyNpcRagdollGroundFinisherImpulse(target, point, finisherStrength, false);
                             }
                             else if (!kickApplied && !skipFreshPushRagdoll && Settings::game().mRagdollEnhancement && lethalPoint)
                             {

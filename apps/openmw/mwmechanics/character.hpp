@@ -432,6 +432,7 @@ namespace MWMechanics
         void releaseGroundFinisherVictim(const MWWorld::Ptr& victim);
         void cancelGroundFinisher();
         void hitGroundFinisher();
+        void onGroundFinisherPullOut();
         bool canPlayBackstab(bool executing = false) const;
         bool isValidBackstabTarget(const MWWorld::Ptr& target, bool maintain) const;
         MWWorld::Ptr findBackstabTarget(bool maintain) const;

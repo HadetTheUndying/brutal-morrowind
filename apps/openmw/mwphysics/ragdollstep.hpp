@@ -63,6 +63,7 @@ namespace MWPhysics
         virtual bool corpseImpulseAtPoint(const btVector3& point,
             const btVector3& localDeltaV, const btVector3& carryDeltaV, bool isMelee,
             unsigned ignoredFragmentMask = 0) = 0;
+        virtual bool groundFinisherImpulse(const btVector3& point, btScalar strength, bool pullOut) = 0;
         virtual void inherit(const RagdollStepAction& previous, btTypedConstraint* removed,
             btCollisionWorld* world = nullptr) = 0;
         virtual std::map<std::string, double> snapshot() const = 0;

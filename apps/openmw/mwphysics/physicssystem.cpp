@@ -1583,6 +1583,17 @@ namespace MWPhysics
         return found != mRagdolls.end() && found->second->applyImpact(part, point, impulse, id);
     }
 
+    bool PhysicsSystem::applyNpcRagdollGroundFinisherImpulse(const MWWorld::Ptr& ptr,
+        const osg::Vec3f& point, float strength, bool pullOut)
+    {
+        if (!Settings::game().mBrutalRagdoll || ptr.isEmpty() || !point.valid())
+            return false;
+        const auto found = mRagdolls.find(ptr.mRef);
+        if (found == mRagdolls.end() || !found->second)
+            return false;
+        return found->second->applyGroundFinisherImpulse(point, strength, pullOut);
+    }
+
     bool PhysicsSystem::applyMeleeRagdollHit(const MWWorld::Ptr& attacker, const MWWorld::Ptr& weapon,
         int attackType, float attackStrength, bool charged, bool weak, bool slashRight,
         const osg::Vec3f& origin, const osg::Vec3f& forward, float reach)

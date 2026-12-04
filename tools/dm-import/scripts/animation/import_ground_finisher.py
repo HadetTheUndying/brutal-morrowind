@@ -7,13 +7,17 @@ from pathlib import Path
 import numpy as np
 
 from calibrate_arm_frames import corrections, load_calibration
-from import_dagger_anatomy import FRAME_NODES
+from import_dagger_anatomy import DaggerAnatomy, FRAME_NODES
 from import_native_sword_visual import NativeSword
 from import_staff_native_grasp import StaffNativeGrasp
-from import_two_hand_viewmodel import Pose, Rig, native_starts, tracks
 from import_viewmodel import CAMERA_CARRIER, Viewmodel, frame
-from import_weapon_families import LEFT_WEAPON
 from native_wrist_profile import lateral_cap
+from retarget_kf import quat_matrix
+
+import sys
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'third_party/io_scene_mw/lib'))
+from es3 import nif
 
 
 GROUP = 'brutal_ground_finisher'
@@ -95,6 +99,12 @@ def build(vm, folder, model, kind, process_pose, reversal=None):
             if when is None:
                 raise ValueError(f'Missing sword entity event {event} in {model}:{clip}')
             item_events[phase] = offset + when
+        if kind == 'daggers' and phase in ('in', 'out'):
+            event, key = (2157, 'hide mainhand') if phase == 'in' else (2167, 'show mainhand')
+            when = vm.sequence_event_time(model, clip, event, None)
+            if when is None:
+                raise ValueError(f'Missing dagger visibility event {event} in {model}:{clip}')
+            marks.append((offset + when, key))
         if phase == 'idle':
             swing = vm.sequence_event_time(model, clip, 2107, None)
             if swing is not None:
@@ -156,22 +166,38 @@ def dagger_pose(vm, factors):
     return process
 
 
-def dagger_offhand(arms, folder):
-    # The active short blade uses the sword strike. Keep the other knife
-    # seated in the calibrated idle grip, on the left of the strike.
-    idle = folder / 'idle1h.kf'
-    rig = Rig(arms / 'meshes/brutal_fp/xbase_anim.1st.nif')
-    channels, marks = tracks(idle), native_starts(idle)
-    ready = Pose(rig, channels, marks['idle1h: start'])
-    held = Pose(rig, channels, marks['idle1h: dagger primitive left forward slow stop'])
-    item = ready.local(FRAME_NODES['L']) @ held.local(LEFT_WEAPON)
-    result = {}
-    for name in channels:
-        if name.startswith('Bip01 L '):
-            transform = ready.local(name)
-            result[name] = (transform[:3, :3], transform[:3, 3])
-    result[LEFT_WEAPON] = (item[:3, :3], item[:3, 3])
-    return result
+def apply_dagger_grip_mount(path, info, profiles):
+    """Apply calibration/dagger-grip.json identically to dagger_anatomy_grip_mount.py."""
+    scene = nif.NiStream()
+    scene.load(path)
+    names = [e.string_data for e in scene.root.extra_datas if isinstance(e, nif.NiStringExtraData)]
+    controllers = list(scene.root.controllers)
+    keys = next(e for e in scene.root.extra_datas if isinstance(e, nif.NiTextKeyExtraData)).keys
+    stop = next(float(time) for time, key in keys if key == path.stem + ': stop')
+    for side, profile in profiles.items():
+        anchor = np.asarray(profile['anchor_native_hand'])
+        point = np.asarray(profile['hilt_point'])
+        frame_name = FRAME_NODES[side]
+        item_name = 'Weapon Bone' if side == 'R' else 'Brutal Left Weapon'
+        frame_ctrl = controllers[names.index(frame_name)].data
+        item_ctrl = controllers[names.index(item_name)].data
+        frame_ctrl.translations.keys = np.asarray(
+            [np.r_[row[0], anchor] for row in frame_ctrl.translations.keys], np.float32)
+        translations = []
+        for row in item_ctrl.rotations.keys:
+            time = float(row[0])
+            rotation = quat_matrix(row[1:][[1, 2, 3, 0]])
+            if time <= stop + 1e-5:
+                value = anchor - rotation @ point
+            else:
+                primitive = next((p for p in info['dagger_item_primitives'] if p['side'] == side
+                                  and p['start'] - 1e-5 <= time <= p['stop'] + 1e-5), None)
+                if primitive is None:
+                    raise ValueError(f'Rotation outside playable/primitive ranges: {path}')
+                value = -rotation @ point
+            translations.append(np.r_[time, value])
+        item_ctrl.translations.keys = np.asarray(translations, np.float32)
+    scene.save(path)
 
 
 def main():
@@ -206,11 +232,16 @@ def main():
     report[folder] = build(staff, animations / folder, staff.config['model'], 'staff',
                            lambda pose: calibrated_pose(pose, staff_frames))
 
-    sword.shield = False
-    folder = 'brutal_fp_dagger'
-    offhand = dagger_offhand(args.arms, animations / folder)
-    report[folder] = build(sword, animations / folder, 'first_animations_sword', 'sword_noshield',
-                           lambda pose: sword.native_pose(pose) | offhand, reversal)
+    dagger = DaggerAnatomy(*shared, **camera)
+    dagger.grip_path = args.grip_animation
+    dagger.configure('dagger')
+    folder = dagger.config['folder']
+    report[folder] = build(dagger, animations / folder, dagger.config['model'], 'daggers',
+                           dagger_pose(dagger, corrections(arm)))
+    dagger.annotate_items(args.arms, {'dagger': {'groups': dagger.groups}})
+    grip_profiles = json.loads((args.calibration / 'dagger-grip.json').read_text())
+    apply_dagger_grip_mount(animations / folder / (GROUP + '.kf'),
+                            dagger.groups[folder][GROUP], grip_profiles)
     (args.arms / 'ground-finisher-import.json').write_text(json.dumps(report, indent=2) + '\n')
 
 

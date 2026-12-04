@@ -1591,6 +1591,8 @@ namespace MWMechanics
                 playSwishSound();
             else if (action == "hit")
                 hitGroundFinisher();
+            else if (action == "return start")
+                onGroundFinisherPullOut();
             return;
         }
         if (groupname == sBackstabOut)
@@ -2259,6 +2261,17 @@ namespace MWMechanics
         }
         // Successful hits pass through asynchronous Lua damage handlers. Keep
         // ownership until death or animation cleanup, including that frame gap.
+    }
+
+    void CharacterController::onGroundFinisherPullOut()
+    {
+        if (!mGroundFinisher || brutalStaffWeapon(mWeaponType))
+            return;
+        const auto& victim = mGroundFinisher->mHeldVictim.ptrOrEmpty();
+        if (victim.isEmpty() || !victim.isInCell() || !victim.getClass().getCreatureStats(victim).isDead())
+            return;
+        MWBase::Environment::get().getWorld()->applyNpcRagdollGroundFinisherImpulse(
+            victim, mGroundFinisher->mContact, 1.f, true);
     }
 
     bool CharacterController::canPlayBackstab(bool executing) const
