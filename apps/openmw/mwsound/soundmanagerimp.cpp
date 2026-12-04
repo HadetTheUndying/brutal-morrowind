@@ -592,13 +592,13 @@ namespace MWSound
         };
         static constexpr Replacement replacements[] = {
             { "Weapon Swish", "sword_swing", 4, { .35f, .45f }, { .95f, 1.05f }, nullptr },
-            { "Swish", "kick_swing", 2, { .15f, .25f }, { .95f, 1.05f }, nullptr },
+            { "Swish", "kick_swing", 2, { .35f, .45f }, { .95f, 1.05f }, "Weapon Swish" },
             { "Critical Damage", "flesh_heavy", 3, { .5f, .6f }, { 1.f, 1.f }, nullptr },
             { "Health Damage", "flesh_hit", 5, { .5f, .6f }, { 1.f, 1.f }, nullptr },
             { "Light Armor Hit", "armor_light", 5, { .4f, .5f }, { 1.f, 1.f }, nullptr },
             { "Medium Armor Hit", "armor_medium", 4, { .3f, .4f }, { 1.f, 1.f }, nullptr },
             { "Heavy Armor Hit", "armor_heavy", 2, { .3f, .4f }, { 1.f, 1.f }, nullptr },
-            { "Brutal Kick Hit", "kick_hit", 4, { .15f, .25f }, { 1.f, 1.f }, "Health Damage" },
+            { "Brutal Kick Hit", "kick_hit", 4, { .35f, .45f }, { .95f, 1.05f }, "Health Damage" },
             { "Brutal Shield Metal", "block_metal", 4, { .25f, .35f }, { .95f, 1.05f }, "Heavy Armor Hit" },
             { "Brutal Shield Wood", "block_wood", 3, { .3f, .4f }, { .95f, 1.05f }, "Light Armor Hit" },
             // Sword parry: Sword_on_Sword for a parried blow, Sword_Versus_Sword for a timed parry.

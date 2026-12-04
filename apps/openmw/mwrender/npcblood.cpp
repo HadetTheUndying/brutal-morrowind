@@ -707,7 +707,7 @@ namespace MWRender
         const osg::Vec3f& position, const osg::Vec3f& outward, std::string_view kind, bool power, int hitPart)
     {
         prewarmBloodDecals();
-        if (!mBloodDecals || !Settings::game().mNpcBloodDecals || mDecapitation || mBisection || mLimbSevering)
+        if (!mBloodDecals || !Settings::game().mNpcBloodDecals)
             return false;
         auto& blood = *mBloodDecals;
         const unsigned style = kind == "slash" || kind == "chop" ? 0 : power ? 2 : 1;
@@ -716,12 +716,15 @@ namespace MWRender
         const auto start = std::chrono::steady_clock::now();
         try
         {
+            const bool severed = mDecapitation || mBisection || mLimbSevering;
             std::vector<Surface> surfaces;
             for (int part = 0; part < ESM::PRT_Count; ++part)
                 if (part != ESM::PRT_Weapon && part != ESM::PRT_Shield && part != ESM::PRT_Hair && mObjectParts[part]
                     && (hitPart < 0 || hitPart == part))
                 {
                     SurfacesVisitor visitor(surfaces, part, mPartModels[part]);
+                    if (severed)
+                        visitor.setNodeMaskOverride(~0u);
                     visitor.collect(mObjectParts[part]->getNode(), mPtr.getRefData().getBaseNode());
                 }
             const auto bones = [this](std::string_view name) { return getBoneWorldMatrix(name); };
@@ -771,6 +774,27 @@ namespace MWRender
                 ++blood.evicted;
             }
             blood.records.push_back(std::move(record));
+            if (mDecapitation)
+            {
+                transferBloodDecalsToHead(*mDecapitation);
+                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->lower);
+                mResourceSystem->getSceneManager()->recreateShaders(mDecapitation->upper);
+                mDecapitation->prepareDrawBuffers();
+            }
+            if (mBisection)
+            {
+                transferBloodDecalsToTorso(*mBisection);
+                mResourceSystem->getSceneManager()->recreateShaders(mBisection->lower);
+                mResourceSystem->getSceneManager()->recreateShaders(mBisection->upper);
+                mBisection->prepareDrawBuffers();
+            }
+            if (mLimbSevering)
+            {
+                transferBloodDecalsToLimbs(*mLimbSevering);
+                for (const auto& region : mLimbSevering->regions)
+                    mResourceSystem->getSceneManager()->recreateShaders(region);
+                mLimbSevering->prepareDrawBuffers();
+            }
             ++blood.added;
             blood.lastDistance = best.distance;
             blood.lastMilliseconds

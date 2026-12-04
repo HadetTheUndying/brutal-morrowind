@@ -2231,7 +2231,7 @@ namespace MWRender
         const auto passive = [crossbowBodyKick](std::string_view group) {
             if (group.empty())
                 return true;
-            for (std::string_view prefix : { "idle", "walk", "run", "sneak", "brutal_sprint", "turn", "swim" })
+            for (std::string_view prefix : { "idle", "walk", "run", "sneak", "brutal_sprint", "jump", "turn", "swim" })
                 if (group.starts_with(prefix))
                     return true;
             if (crossbowBodyKick && group.starts_with("brutal_kick"))

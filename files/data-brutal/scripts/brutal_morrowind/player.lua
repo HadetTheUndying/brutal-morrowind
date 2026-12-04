@@ -403,6 +403,7 @@ local function update(dt)
                 if target then
                     payKick(C.kickStaminaOther)
                     core.sendGlobalEvent('BrutalPropImpulse', {item = target, attacker = self, direction = direction})
+                    if settings.get('combatSounds') then core.sound.playSound3d('Brutal Kick Hit', self) end
                     lastResult = 'prop'
                     strikes = strikes + 1
                     return
@@ -412,6 +413,40 @@ local function update(dt)
                 if not strikeActor(target, direction, false) then
                     lastResult = 'exhausted'
                     return
+                end
+            elseif settings.get('combatSounds') then
+                local physMask = nearby.COLLISION_TYPE.World + nearby.COLLISION_TYPE.Door + nearby.COLLISION_TYPE.HeightMap
+                local function isKickableSurface(hit)
+                    if not hit or not hit.hit then return false end
+                    local obj = hit.hitObject
+                    if obj and (types.Container.objectIsInstance(obj) or types.Door.objectIsInstance(obj)) then
+                        return true
+                    end
+                    return hit.hitNormal ~= nil and hit.hitNormal.z < 0.75
+                end
+                local reach = C.reach or 115
+                local hitSolid = false
+                -- Probe at chest/hip height (52u) and shin/crate height (24u) along the kick direction.
+                for _, zOff in ipairs({ 52, 24 }) do
+                    local bootOrigin = self.position + util.vector3(0, 0, zOff)
+                    if isKickableSurface(nearby.castRay(bootOrigin, bootOrigin + direction * reach, {ignore = self, collisionType = physMask})) then
+                        hitSolid = true
+                        break
+                    end
+                end
+                if not hitSolid then
+                    local eyePos, aimForward = propAimVectors()
+                    local eyeHit = nearby.castRay(eyePos, eyePos + aimForward * 155, {ignore = self, collisionType = physMask})
+                    if isKickableSurface(eyeHit) then
+                        local d = eyeHit.hitPos - self.position
+                        local horiz = math.sqrt(d.x * d.x + d.y * d.y)
+                        if horiz <= reach + 10 and math.abs(d.z) <= 125 then
+                            hitSolid = true
+                        end
+                    end
+                end
+                if hitSolid then
+                    core.sound.playSound3d('Brutal Kick Hit', self)
                 end
             end
             lastResult = target and 'hit' or 'miss'

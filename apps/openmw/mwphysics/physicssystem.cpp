@@ -65,6 +65,7 @@
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/esmstore.hpp"
+#include "../mwworld/inventorystore.hpp"
 #include "../mwworld/player.hpp"
 
 #include "../mwrender/bulletdebugdraw.hpp"
@@ -1749,16 +1750,28 @@ namespace MWPhysics
 
         MWBase::Environment::get().getSoundManager()->playSound3D(
             bestPtr, ESM::RefId::stringRefId("Health Damage"), 0.85f, charged ? 0.92f : 1.02f);
-        if (Settings::game().mBrutalEnabled && Settings::game().mNpcBloodDecals && bestPtr.getClass().isNpc()
-            && bestPtr.get<ESM::NPC>()->mBase->mBloodType == 0)
+        const bool redBlood = (bestPtr.getType() == ESM::NPC::sRecordId && bestPtr.get<ESM::NPC>()->mBase->mBloodType == 0)
+            || (bestPtr.getType() == ESM::Creature::sRecordId && bestPtr.get<ESM::Creature>()->mBase->mBloodType == 0);
+        if (Settings::game().mBrutalEnabled && redBlood)
         {
-            if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(
-                    MWBase::Environment::get().getWorld()->getAnimation(bestPtr)))
-            {
-                const std::string_view kind = attackType == ESM::Weapon::AT_Slash ? "slash"
-                    : attackType == ESM::Weapon::AT_Chop ? "chop" : "thrust";
-                npc->addBloodDecal(bestPoint, bestNormal, kind, charged, -1);
-            }
+            const auto world = MWBase::Environment::get().getWorld();
+            const std::string_view kind = attackType == ESM::Weapon::AT_Slash ? "slash"
+                : attackType == ESM::Weapon::AT_Chop ? "chop" : "thrust";
+            if (Settings::game().mNpcBloodDecals && bestPtr.getClass().isNpc())
+                if (auto* npc = dynamic_cast<MWRender::NpcAnimation*>(world->getAnimation(bestPtr)))
+                    npc->addBloodDecal(bestPoint, bestNormal, kind, charged, -1);
+            if (Settings::game().mBrutalWeaponBlood && !weapon.isEmpty() && attacker.getClass().isNpc())
+                if (auto* attackerNpc = dynamic_cast<MWRender::NpcAnimation*>(world->getAnimation(attacker)))
+                {
+                    bool left = false;
+                    if (attacker.getClass().hasInventoryStore(attacker))
+                    {
+                        auto& inv = attacker.getClass().getInventoryStore(attacker);
+                        const auto it = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
+                        left = it != inv.end() && *it == weapon;
+                    }
+                    attackerNpc->addWeaponBlood(bestPoint, kind, charged, left);
+                }
         }
         return true;
     }
