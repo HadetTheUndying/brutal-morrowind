@@ -1,3 +1,9 @@
+Brutal Morrowind 0.4.2
+----------------------------
+
+    Adrenaline (Windows Hotfix): Grouped tuning constants and combat-tracking state in adrenaline.lua into local tables to stay well below stock LuaJIT's 60-upvalue-per-function limit, fixing adrenaline disappearing completely on Windows builds in 0.4.1 (HUD bar, fullscreen FX, charging, and finishers).
+    Updating: Uses Dark Messiah import recipe 42 (unchanged from 0.4.1—no reimport is required when updating from 0.4.1; choose Import and play if updating from 0.4.0, 0.3.4, or earlier). Saves and settings carry over.
+
 Brutal Morrowind 0.4.1
 ----------------------------
 

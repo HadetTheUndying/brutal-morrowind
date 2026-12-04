@@ -56,5 +56,8 @@
 - **Severed corpse & weapon blood decals:** Blood decals now project onto decapitated, bisected, and limb-severed corpses as well as onto weapons striking red-blooded corpses.
 - **Water crash & NSIS Start Menu:** Fixed a water `RefractionCamera` crash when secondary cameras lack a `PostProcessor`, and stabilized the Windows NSIS Start Menu folder name across versions.
 
+## Changes Since 0.4.1 Pre-Release
+- **Windows adrenaline hotfix:** Grouped constants and combat-tracking state in `adrenaline.lua` into local tables to stay well under stock LuaJIT's 60-upvalue-per-function limit, fixing the regression in `0.4.1` where adrenaline (HUD bar, fullscreen effect, charging, and finishers) failed to load on Windows builds.
+
 ## Updating
-To update from **0.4.0**, **0.3.4**, or earlier, replace the Linux package or run the Windows installer. This release uses Dark Messiah import recipe **42** (updated from recipe **41** in 0.4.0 for the retargeted unarmed idle pose, and from recipe **38** in 0.3.4 for swimming, unarmed hands, full weapon draws, and new NPC combat animations). Choose **Import and play** in the launcher to rebuild the import from your installed games. Saves and settings carry over.
+To update from **0.4.1**, **0.4.0**, **0.3.4**, or earlier, replace the Linux package or run the Windows installer. This release uses Dark Messiah import recipe **42**—updating from **0.4.1** reuses your existing import with no reimport required. If updating from **0.4.0** (recipe **41**) or **0.3.4** (recipe **38**), choose **Import and play** in the launcher to rebuild the import from your installed games. Saves and settings carry over.
