@@ -248,6 +248,7 @@ local function startGrab(explicitTarget)
 end
 
 local function onGrabTrigger()
+    if not canAct() then return end
     if state == 'idle' then
         startGrab()
     elseif state == 'picking' or state == 'holding' or state == 'raising' then
@@ -282,6 +283,8 @@ local function onUseChanged(down)
     down = down == true
     if down == useDown then return end
     useDown = down
+    -- Track the input edge without treating menu clicks as throw controls.
+    if not canAct() then return end
     if down then
         if heldItem and (state == 'picking' or state == 'holding') then
             beginThrowWindup()
@@ -296,6 +299,9 @@ input.registerActionHandler('Use', async:callback(onUseChanged))
 
 local function onUpdate(dt)
     if dt <= 0 or state == 'idle' then return end
+    -- Opening a UI mode precedes the simulation pause by a frame. Keep the
+    -- grip and its animation clock intact, including for unpaused UI modes.
+    if I.UI.getMode() then return end
     stateTime = stateTime + dt
 
     if state == 'dropping' then
