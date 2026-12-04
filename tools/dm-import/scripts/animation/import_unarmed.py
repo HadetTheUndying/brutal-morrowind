@@ -5,8 +5,8 @@ Uses the anatomical bare-hand solver (`ObjectGrabImporter`) so both hands keep
 Dark Messiah's open/relaxed finger poses instead of clenched sword grips:
 - `idle` / `idlesneak` from `player_animations/@idle_leftfoot` (Dark Messiah's
   actual local-player unarmed idle with open relaxed hands beside the thighs,
-  retargeted using `player_basic`'s bind frame and eye-aligned to
-  `first_animations_basic`'s `SK_Camera_Eyes` origin)
+  retargeted using `player_basic`'s bind frame and body-camera contract:
+  `base_eye + body_scale * BASIS @ (point - source_base_eye)`)
 - `brutal_sprint` from `first_animations_basic/@Megasprint`
 - `walk*`, `run*`, `sneak*` by transferring eye-relative wrist deltas from
   `player_animations/a_Walk*` and `a_Run*` onto the calibrated `@idle_leftfoot`
@@ -114,19 +114,28 @@ def body_arm_calibration(vm):
     )
 
 
-def sample_body_loop(vm, clip, first_eye, body_cal):
-    """Sample one complete looping clip from player_animations in eye-aligned viewmodel space."""
+def sample_body_loop(vm, clip, body_cal):
+    """Sample one complete looping clip from player_animations in body-camera space.
+
+    Because unarmed idle uses FirstturnPitchIdle = 0 (arms stay fixed while the
+    camera orbits Brutal Camera Pivot by body_scale * CameraAdd), the arms must
+    use the same body_scale and source_base_eye origin as the body-camera
+    contract; otherwise looking down drops the camera into too-close arms and
+    spreads them toward the screen edges.
+    """
     natural = vm.duration(BODY_MODEL, clip)
     frames = max(2, round(natural * FPS) + 1)
     times = np.linspace(0., natural, frames)
     roll_state = {}
     poses = []
     saved_cal = vm.reference_arm_calibration
+    saved_scale = vm.scale
     vm.reference_arm_calibration = body_cal
+    vm.scale = vm.body_scale
     try:
+        shift = -vm.source_base_eye
         for t in times:
             dm_raw = vm.dm_world(BODY_MODEL, clip, float(t))
-            shift = first_eye - dm_raw['SK_Camera_Eyes'][:3, 3]
             dm = {}
             for name, mat in dm_raw.items():
                 shifted = mat.copy()
@@ -135,6 +144,7 @@ def sample_body_loop(vm, clip, first_eye, body_cal):
             poses.append(vm.pose_from_dm(dm, roll_state))
     finally:
         vm.reference_arm_calibration = saved_cal
+        vm.scale = saved_scale
     poses[-1] = {n: (R.copy(), t.copy()) for n, (R, t) in poses[0].items()}
     fade = vm.sequence_fade(BODY_MODEL, clip)
     if fade <= 0.:
@@ -302,11 +312,10 @@ def main():
 
     groups = {}
 
-    first_eye = vm.dm_world(FIRST_MODEL, '@anm_reference', 0.)['SK_Camera_Eyes'][:3, 3]
     body_cal = body_arm_calibration(vm)
     ref_dm = vm.dm_world(BODY_MODEL, BODY_REF_CLIP, 0.)
 
-    idle_times, idle_poses, idle_dur, idle_fade = sample_body_loop(vm, BODY_IDLE_CLIP, first_eye, body_cal)
+    idle_times, idle_poses, idle_dur, idle_fade = sample_body_loop(vm, BODY_IDLE_CLIP, body_cal)
     groups['idle'] = emit_loop(vm, folder, 'idle', BODY_MODEL, BODY_IDLE_CLIP,
                                idle_times, idle_poses, idle_dur, idle_fade)
     groups['idlesneak'] = emit_loop(vm, folder, 'idlesneak', BODY_MODEL, BODY_IDLE_CLIP,
