@@ -36,6 +36,7 @@ local PBLOCK_DR_RESET=25
 local DECAY_INTERVAL,DECAY_AMOUNT=20,5
 local OUT_OF_COMBAT_GRACE,OUT_OF_COMBAT_INTERVAL=5,1
 local LULL_GRACE,LULL_DECAY_RATE=4.0,4.5
+local ACTION_PAUSE_CAP=20.0
 local DMG_PEN_PER_PCT,DMG_PEN_CAP=.35,16
 local HEAL_PEN_PER_PCT,HEAL_LOCKOUT_DURATION=.50,2.5
 local HEAL_LOCKOUT_THRESHOLD,HEAL_WINDOW_DECAY=3.0,2.0
@@ -46,12 +47,13 @@ local WEAK_LEVEL_GRACE,WEAK_LEVEL_STEP,WEAK_MIN_FACTOR=3,.10,.15
 -- The user requested removing the late .2-second pause so the cut is readable.
 local SLOW_DELAY,SLOW_DURATION,SLOW_FACTOR=0,2,.1
 local meter,serial,gains,spent=0,0,0,0
-local decayElapsed,outOfCombatElapsed=0,0
+local decayElapsed,outOfCombatElapsed,actionPauseElapsed=0,0,0
 local tempo=TEMPO_BASE
 local lastHitLandedAt,healLockoutUntil,clinchLossIgnoreUntil=-1e9,-1e9,-1e9
 local recentHealedPct=0
 local wasInCombat=false
 local prevEffectiveHealth=nil
+local prevActiveHealed=nil
 local targetHistory,targetOrder={},{}
 local dmgLossTotal,healLossTotal,clinchLossTotal,lullLossTotal=0,0,0,0
 local slowAttackId
@@ -68,8 +70,17 @@ local arrestEffectState
 local setEffectActive=types.Actor.setAdrenalineEffectActive
 local checkPlayerCombat=types.Actor.isPlayerInCombat
 local getCombatEnemies=types.Actor.getPlayerCombatEnemyCount
+local getActiveHealed=types.Actor.getBrutalActiveHealed
+local isStrikeCommitted=types.Actor.isBrutalStrikeCommitted
+local isCombatAction=types.Actor.isBrutalCombatAction
 local function inCombat()
     return checkPlayerCombat and checkPlayerCombat(self)==true or false
+end
+local function strikeCommitted()
+    return isStrikeCommitted and isStrikeCommitted(self)==true or false
+end
+local function combatActionActive(inClinch)
+    return inClinch==true or (isCombatAction and isCombatAction(self)==true or false)
 end
 local function combatEnemyCount()
     if getCombatEnemies then return math.max(0,getCombatEnemies(self) or 0) end
@@ -129,8 +140,10 @@ local function clearTransientCombatState()
     tempo=TEMPO_BASE
     lastHitLandedAt,healLockoutUntil,clinchLossIgnoreUntil=-1e9,-1e9,-1e9
     recentHealedPct=0
+    actionPauseElapsed=0
     wasInCombat=false
     prevEffectiveHealth=nil
+    prevActiveHealed=nil
     targetHistory,targetOrder={},{}
 end
 local function weakTargetFactor(target,targetMaxHealth)
@@ -211,17 +224,25 @@ local function cancelSlowMotion(reason)
     slowAttackId,slowActive=nil,false
 end
 local function disable()
-    meter,decayElapsed,outOfCombatElapsed,pendingKick,pendingThrow=0,0,0,nil,nil
+    meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
     clearTransientCombatState()
     clearReservation()
     cancelSlowMotion('disabled')
     hud.destroy();fx.destroy();syncArrestEffect(false)
 end
+local function reservationProtected(weapon)
+    return reservation~=nil and reservedWeapon~=nil and reservedWeapon==weapon
+        and settings.get('finisherEnabled') and visible() and not types.Actor.isDead(self)
+        and not pendingKick and not pendingThrow and strikeCommitted()
+end
 local function deduct(amount)
     if not (amount>0) or meter<=0 then return 0 end
     local actual=math.min(meter,amount)
     meter=math.max(0,meter-actual)
-    if meter<CAPACITY then clearReservation() end
+    if meter<CAPACITY then
+        local weapon=types.Actor.getEquipment(self)[types.Actor.EQUIPMENT_SLOT.CarriedRight]
+        if not reservationProtected(weapon) then clearReservation() end
+    end
     if meter<=0 then meter,decayElapsed=0,0 end
     return actual
 end
@@ -234,20 +255,38 @@ local function update(dt)
     local now=core.getSimulationTime()
     local aggressive=isAggressive()
     if types.Actor.isDead(self) then
-        meter,decayElapsed,outOfCombatElapsed,pendingKick,pendingThrow=0,0,0,nil,nil
+        meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed,pendingKick,pendingThrow=0,0,0,0,nil,nil
         clearTransientCombatState()
         cancelSlowMotion('death')
     else
         local combat=inCombat()
         local cState=clinchState()
         local inClinch=clinchActive(cState)
+        local rawAction=combatActionActive(inClinch)
+        local fullInCombat=combat and meter>=CAPACITY
         if combat and not wasInCombat then
             -- Grant a full engagement grace when entering combat with carried-over meter.
             if now-lastHitLandedAt>LULL_GRACE then lastHitLandedAt=now end
+            actionPauseElapsed=0
         end
         wasInCombat=combat
-        if inClinch and combat then
-            -- Pause the lull countdown during a clinch struggle.
+        local actionActive=false
+        if combat then
+            if inClinch or fullInCombat then
+                actionActive=inClinch
+                if fullInCombat then actionPauseElapsed=0 end
+            elseif rawAction then
+                if actionPauseElapsed<ACTION_PAUSE_CAP then
+                    actionPauseElapsed=math.min(ACTION_PAUSE_CAP,actionPauseElapsed+dt)
+                    actionActive=true
+                end
+            end
+        else
+            actionPauseElapsed=0
+        end
+        if combat and (actionActive or fullInCombat) then
+            -- Pause lull countdown during combat actions (up to ACTION_PAUSE_CAP=20s
+            -- between hits when below 100%) and while holding a full (100%) charge in combat.
             lastHitLandedAt=math.max(lastHitLandedAt,now-LULL_GRACE+dt)
         end
         if recentHealedPct>0 then
@@ -258,19 +297,32 @@ local function update(dt)
         elseif not aggressive then
             tempo=1
         end
-        -- Track unblocked damage taken and active combat healing via Fortify-adjusted health delta.
+        -- Track unblocked damage taken (Fortify-adjusted) and active combat healing
+        -- (RestoreHealth from spells/potions/scrolls/cast-when-used items only, excluding
+        -- passive equipment regen, abilities, and AbsorbHealth lifesteal).
         local effHp,maxHp=effectivePlayerHealth()
+        local curActiveHealed=getActiveHealed and getActiveHealed(self) or nil
         local inClinchLose=cState~=nil and cState.phase=='lose'
         if prevEffectiveHealth~=nil and combat and not pendingKick and not pendingThrow then
             local pMode=penaltyMode()
             local delta=effHp-prevEffectiveHealth
-            if pMode~='off' and delta<-.05 and not inClinchLose and now>clinchLossIgnoreUntil then
+            local activeHealDelta=0
+            if curActiveHealed~=nil then
+                if prevActiveHealed~=nil and curActiveHealed>prevActiveHealed then
+                    activeHealDelta=curActiveHealed-prevActiveHealed
+                end
+            elseif delta>.05 then
+                activeHealDelta=delta
+            end
+            if pMode~='off' and delta<-.05 and not inClinchLose and now>clinchLossIgnoreUntil
+                and meter<CAPACITY then
                 local lostPct=100*(-delta)/maxHp
                 local pen=math.min(DMG_PEN_CAP,lostPct*DMG_PEN_PER_PCT)
                 dmgLossTotal=dmgLossTotal+deduct(pen)
                 if aggressive then tempo=math.max(TEMPO_BASE,tempo-TEMPO_HIT_DROP) end
-            elseif pMode=='standard' and delta>.05 then
-                local healedPct=100*delta/maxHp
+            end
+            if pMode=='standard' and activeHealDelta>.05 then
+                local healedPct=100*activeHealDelta/maxHp
                 healLossTotal=healLossTotal+deduct(healedPct*HEAL_PEN_PER_PCT)
                 recentHealedPct=recentHealedPct+healedPct
                 if recentHealedPct>=HEAL_LOCKOUT_THRESHOLD then
@@ -280,11 +332,19 @@ local function update(dt)
             end
         end
         prevEffectiveHealth=effHp
+        prevActiveHealed=curActiveHealed
 
         if meter>0 and not pendingKick and not pendingThrow and settings.get('adrenalineDecay') then
             if combat then
                 outOfCombatElapsed=0
-                if aggressive and not inClinch and (now-lastHitLandedAt)>=LULL_GRACE then
+                if meter>=CAPACITY then
+                    -- Full charge stays locked in combat (only active healing, clinch loss,
+                    -- leaving combat, or spending it can drain a ready charge).
+                    decayElapsed=0
+                elseif actionActive then
+                    -- Pause combat decay and lull drain while actively attacking, winding up,
+                    -- blocking/parrying, kicking, sliding, or clinching.
+                elseif aggressive and (now-lastHitLandedAt)>=LULL_GRACE then
                     lullLossTotal=lullLossTotal+deduct(LULL_DECAY_RATE*dt)
                     decayElapsed=0
                 else
@@ -326,7 +386,10 @@ local function update(dt)
         and not clinchActive()
         and not types.Actor.isSwimming(self) and types.Actor.getStance(self)==types.Actor.STANCE.Weapon
         and (ranged or melee(weapon))
-    if not eligible then clearReservation();return end
+    if not eligible then
+        if not reservationProtected(weapon) then clearReservation() end
+        return
+    end
     if reservedWeapon and reservedWeapon~=weapon then clearReservation() end
     if not reservation then
         serial=serial+1
@@ -423,6 +486,7 @@ local function damaged(e)
         add(baseGain)
     end
     lastHitLandedAt=now
+    actionPauseElapsed=0
 end
 -- The player's shield met a blow inside the perfect window (native receipt).
 local seenBlocks,blockOrder={},{}
@@ -435,6 +499,7 @@ local function perfectBlock(e)
         if #blockOrder>64 then seenBlocks[table.remove(blockOrder,1)]=nil end
     end
     perfectBlocks=perfectBlocks+1
+    actionPauseElapsed=0
     local attacker=e and e.attacker
     local wf=weakTargetFactor(attacker)
     local rate=gainRate()
@@ -460,6 +525,7 @@ local function clinchAdrenaline(e)
     local now=core.getSimulationTime()
     local target=e.target
     if e.result=='win' then
+        actionPauseElapsed=0
         local wf=weakTargetFactor(target)
         local rate=gainRate()
         if isAggressive() then
@@ -509,7 +575,7 @@ end
 local function fill(amount)
     if not settings.get('adrenalineEnabled') or types.Actor.isDead(self) then return false end
     local before=meter
-    meter,decayElapsed,outOfCombatElapsed=math.max(0,math.min(CAPACITY,tonumber(amount) or CAPACITY)),0,0
+    meter,decayElapsed,outOfCombatElapsed,actionPauseElapsed=math.max(0,math.min(CAPACITY,tonumber(amount) or CAPACITY)),0,0,0
     lastHitLandedAt=core.getSimulationTime()
     if meter<CAPACITY then clearReservation() end
     if before<CAPACITY and meter>=CAPACITY then self:sendEvent('BrutalAdrenalineReady',{}) end
@@ -582,7 +648,14 @@ return {
             decayAmount=DECAY_AMOUNT,mode=aggressive and 'aggressive' or 'classic',
             gainRate=settings.get('adrenalineGainRate'),penalties=penaltyMode(),
             tempo=aggressive and tempo or 1,
-            lullActive=aggressive and inCombat() and not clinchActive() and (now-lastHitLandedAt)>=LULL_GRACE,
+            lullActive=aggressive and inCombat() and meter<CAPACITY
+                and not (clinchActive() or (combatActionActive(false) and actionPauseElapsed<ACTION_PAUSE_CAP))
+                and (now-lastHitLandedAt)>=LULL_GRACE,
+            fullLocked=inCombat() and meter>=CAPACITY,
+            actionPaused=inCombat() and (clinchActive() or (combatActionActive(false) and actionPauseElapsed<ACTION_PAUSE_CAP)),
+            actionPauseElapsed=actionPauseElapsed,
+            actionPauseCap=ACTION_PAUSE_CAP,
+            strikeCommitted=strikeCommitted(),
             healLocked=now<healLockoutUntil,
             dmgLossTotal=dmgLossTotal,healLossTotal=healLossTotal,clinchLossTotal=clinchLossTotal,lullLossTotal=lullLossTotal,
             perfectBlocks=perfectBlocks,

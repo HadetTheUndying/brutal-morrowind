@@ -476,6 +476,18 @@ namespace MWLua
             const auto ptr = object.ptr();
             return ptr == MWMechanics::getPlayer() && MWMechanics::isPlayerInCombat();
         };
+        actor["getBrutalActiveHealed"] = [](const Object& object) -> double {
+            const auto ptr = object.ptr();
+            return ptr.getClass().isActor() ? ptr.getClass().getCreatureStats(ptr).mBrutalActiveHealed : 0.0;
+        };
+        actor["isBrutalStrikeCommitted"] = [](const Object& object) -> bool {
+            const auto ptr = object.ptr();
+            return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).mBrutalStrikeCommitted;
+        };
+        actor["isBrutalCombatAction"] = [](const Object& object) -> bool {
+            const auto ptr = object.ptr();
+            return ptr.getClass().isActor() && ptr.getClass().getCreatureStats(ptr).mBrutalCombatAction;
+        };
         actor["getPlayerCombatEnemyCount"] = [](const Object& object) -> int {
             const auto ptr = object.ptr();
             if (ptr != MWMechanics::getPlayer())

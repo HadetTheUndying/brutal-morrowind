@@ -625,6 +625,8 @@ namespace MWMechanics
         mBrutalClinchCooldownUntil = -1e9;
         mBrutalClinchVelocity = {};
         mBrutalAdrenalineArrestCombat = false;
+        mBrutalActiveHealed = 0.0;
+        mBrutalStrikeCommitted = mBrutalCombatAction = false;
         mBrutalCarryingObject = false;
         mBrutalBlockRequested = mBrutalBlockRaised = mBrutalBlockImpact = false;
         mBrutalPerfectShieldBlock = mBrutalParry = mBrutalParried = false;

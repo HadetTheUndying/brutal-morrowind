@@ -122,6 +122,14 @@ namespace MWMechanics
         // Transient: this guard left an arrest to fight an adrenaline-charged player who was
         // already fighting; it returns to the arrest when the player's adrenaline fades.
         bool mBrutalAdrenalineArrestCombat = false;
+        // Transient: cumulative actual HP restored on the player by active RestoreHealth
+        // effects (spells, potions, scrolls, cast-when-used enchantments), excluding passive
+        // equipment regen, abilities, and AbsorbHealth lifesteal.
+        double mBrutalActiveHealed = 0.0;
+        // Transient: player is actively winding up / delivering a weapon strike or special move,
+        // or performing a combat action (attack, block/parry, kick, slide, clinch).
+        bool mBrutalStrikeCommitted = false;
+        bool mBrutalCombatAction = false;
         bool mBrutalCarryingObject = false; // Player is gripping/throwing a physics world object.
         bool mBrutalBlockRequested = false; // Player is holding the block control (Lua).
         bool mBrutalBlockRaised = false; // Controller-owned: the shield is up this frame.

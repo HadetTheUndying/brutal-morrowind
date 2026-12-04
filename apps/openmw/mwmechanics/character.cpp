@@ -4828,6 +4828,25 @@ namespace MWMechanics
             world->queueMovement(mPtr, movement);
         }
 
+        if (isPlayer && cls.isActor())
+        {
+            auto& st = cls.getCreatureStats(mPtr);
+            const bool weaponStrike = mWeaponType != ESM::Weapon::Spell
+                && (mUpperBodyState == UpperBodyState::AttackWindUp
+                    || mUpperBodyState == UpperBodyState::AttackRelease
+                    || mUpperBodyState == UpperBodyState::AttackEnd);
+            st.mBrutalStrikeCommitted = !st.isDead()
+                && (weaponStrike || mBrutalCombo != BrutalCombo::None || mGroundFinisher.has_value()
+                    || mBackstab.mPhase != BrutalBackstabPhase::None || st.mBrutalSlideAttack);
+            const bool kicking = mAnimation
+                && (mAnimation->isPlaying("brutal_kick") || mAnimation->isPlaying("brutal_kick1h")
+                    || mAnimation->isPlaying("brutal_kick1h_low"));
+            st.mBrutalCombatAction = !st.isDead()
+                && (st.mBrutalStrikeCommitted || mBrutalBlock != BrutalBlock::None || st.mBrutalBlockRequested
+                    || st.mBrutalBlockRaised || st.mBrutalParry || st.mBrutalSlidePhase != 0 || kicking
+                    || st.mBrutalClinchActive);
+        }
+
         mSkipAnim = false;
 
         updateBrutalWallSweep();

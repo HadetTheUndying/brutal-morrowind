@@ -776,7 +776,19 @@ namespace MWMechanics
             else if (effect.mEffectId == ESM::MagicEffect::RestoreHealth)
             {
                 affectedHealth = true;
+                const bool trackActiveHeal = target == getPlayer() && target.getClass().isActor()
+                    && spellParams.hasFlag(ESM::ActiveSpells::Flag_Temporary)
+                    && !spellParams.hasFlag(ESM::ActiveSpells::Flag_Equipment);
+                const float before
+                    = trackActiveHeal ? target.getClass().getCreatureStats(target).getHealth().getCurrent() : 0.f;
                 adjustDynamicStat(target, Stats::Health, effect.mMagnitude);
+                if (trackActiveHeal)
+                {
+                    auto& stats = target.getClass().getCreatureStats(target);
+                    const float healed = stats.getHealth().getCurrent() - before;
+                    if (healed > 0.f)
+                        stats.mBrutalActiveHealed += healed;
+                }
             }
             else if (effect.mEffectId == ESM::MagicEffect::RestoreMagicka)
                 adjustDynamicStat(target, Stats::Magicka, effect.mMagnitude);
