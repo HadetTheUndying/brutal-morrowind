@@ -566,7 +566,22 @@ endif (APPLE)
 
 # Other files
 
-pack_resource_file(${OpenMW_SOURCE_DIR}/files/settings-default.cfg
+set(SETTINGS_DEFAULT_CFG "${OpenMW_SOURCE_DIR}/files/settings-default.cfg")
+if (APPLE)
+    # Apple's OpenGL driver gets per-vertex lighting wrong (red-tinted actors, black
+    # inventory character), so macOS lights per pixel by default.
+    # https://gitlab.com/OpenMW/openmw/-/issues/8464
+    file(READ "${SETTINGS_DEFAULT_CFG}" SETTINGS_DEFAULT)
+    string(REPLACE "force per pixel lighting = false" "force per pixel lighting = true"
+        SETTINGS_DEFAULT_MACOS "${SETTINGS_DEFAULT}")
+    if (SETTINGS_DEFAULT_MACOS STREQUAL SETTINGS_DEFAULT)
+        message(FATAL_ERROR "settings-default.cfg no longer has 'force per pixel lighting = false'")
+    endif ()
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SETTINGS_DEFAULT_CFG}")
+    set(SETTINGS_DEFAULT_CFG "${OpenMW_BINARY_DIR}/settings-default-macos.cfg")
+    file(WRITE "${SETTINGS_DEFAULT_CFG}" "${SETTINGS_DEFAULT_MACOS}")
+endif ()
+pack_resource_file(${SETTINGS_DEFAULT_CFG}
     "${OpenMW_BINARY_DIR}" "defaults.bin")
 
 configure_resource_file(${OpenMW_SOURCE_DIR}/files/openmw.appdata.xml
